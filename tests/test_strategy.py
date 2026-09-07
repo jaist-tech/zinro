@@ -89,3 +89,27 @@ def test_tactics_brief_respects_its_budget(index):
     combo = (Role.WEREWOLF, Role.SEER, Role.HUNTER, Role.VILLAGER)
     guide = index.guide(combo, Role.WEREWOLF)
     assert len(guide.tactics_brief(400)) <= 400
+
+
+def test_the_index_is_found_regardless_of_the_working_directory():
+    """旧実装は ``combos_4`` を相対パスで固定していたため、別の
+
+    ディレクトリから起動すると戦略が黙って空になっていた。
+    """
+    assert len(StrategyIndex()) == 35
+
+
+def test_an_empty_corpus_is_reported_instead_of_silently_ignored(tmp_path):
+    """``index or StrategyIndex(root)`` だと空の索引が falsy になって
+
+    差し替えられ、戦略ゼロで対局が進んでしまう。
+    """
+    import pytest as _pytest
+
+    from zinro.config import Settings
+    from zinro.engine import Engine
+
+    empty = StrategyIndex(tmp_path)
+    assert len(empty) == 0
+    with _pytest.raises(RuntimeError, match="戦略コーパスが見つかりません"):
+        Engine(Settings(), index=empty)

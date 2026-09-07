@@ -181,7 +181,7 @@ class Session:
         self,
         settings: Settings,
         index: StrategyIndex | None = None,
-        root: str = ".",
+        root: str | None = None,
     ) -> None:
         self.settings = settings
         self.engine = Engine(settings, index=index, root=root)

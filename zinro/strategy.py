@@ -28,6 +28,11 @@ from .roles import Role
 COMBOS_DIRNAME = "combos_4"
 BASE_GUIDES_DIRNAME = "_base_guides"
 
+#: リポジトリのルート。カレントディレクトリに依存せずコーパスを見つけるための既定値。
+#: 旧実装は ``os.path.join("combos_4", ...)`` と相対パス固定だったため、
+#: 別のディレクトリから起動すると戦略が黙って空になっていた。
+DEFAULT_ROOT = Path(__file__).resolve().parents[1]
+
 #: 見出しごと落とす節。コードで担保するようになった規約や、
 #: エンジンが出力しないタグへの言及。
 _DROP_SECTIONS = re.compile(r"一人称|自己客観視|秘密情報を確認|ctx:secret")
@@ -53,8 +58,8 @@ class StrategyIndex:
     起動時に 1 回だけ構築する。旧実装のような呼び出しごとの全走査をしない。
     """
 
-    def __init__(self, root: Path | str = ".") -> None:
-        self.root = Path(root)
+    def __init__(self, root: Path | str | None = None) -> None:
+        self.root = Path(root) if root is not None else DEFAULT_ROOT
         self.combos_dir = self.root / COMBOS_DIRNAME
         self._index: dict[frozenset[str], Path] = {}
         self._base_dirs: list[Path] = []

@@ -50,11 +50,18 @@ class Engine:
         settings: Settings,
         client: OllamaClient | None = None,
         index: StrategyIndex | None = None,
-        root: str = ".",
+        root: str | None = None,
     ) -> None:
         self.settings = settings
         self.client = client or OllamaClient(settings)
-        self.index = index or StrategyIndex(root)
+        # ``index or StrategyIndex(root)`` は使えない。StrategyIndex は __len__ を
+        # 持つので、空の索引が falsy になって黙って差し替えられてしまう。
+        self.index = index if index is not None else StrategyIndex(root)
+        if not len(self.index):
+            raise RuntimeError(
+                f"戦略コーパスが見つかりません（{self.index.combos_dir}）。"
+                "リポジトリ内から実行するか root を指定してください。"
+            )
         self.rng = random.Random(settings.seed)
         self.npc = Npc(self.client, settings, self.index, self.rng, self._debug_sink)
         self.log: GameLog | None = None
