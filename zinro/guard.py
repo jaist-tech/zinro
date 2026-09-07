@@ -207,7 +207,7 @@ def polish(
     max_chars: int,
 ) -> str:
     """モデル出力を発言テキストに整形する（検査は ``inspect`` が別途行う）。"""
-    text = normalize(raw)
+    text = unicodedata.normalize("NFKC", normalize(raw))
+    # 全角英字を先に畳んでおかないと「Ａさん」が自己言及として検出できない。
     text = fix_self_reference(text, speaker)
-    text = unicodedata.normalize("NFKC", text)
     return clamp(text, max_chars)

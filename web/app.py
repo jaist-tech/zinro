@@ -65,7 +65,7 @@ def _paint(session: Session | None, status: str | None = None):
     view = session.view
     choices = session.awaiting_choice
     return (
-        view.messages,
+        list(view.messages),
         view.system_text,
         view.role_card,
         f"**{view.phase}**",

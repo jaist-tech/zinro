@@ -334,7 +334,7 @@ class Engine:
                     "質問したいNPCを選んで質問してください（例: A: あなたの役職は？）。"
                     "終了する場合は空欄のまま送信、または done と入力してください。"
                 ),
-                options=[p for p in state.npcs()],
+                options=list(state.npcs()),
                 free_text=True,
             )
             text = (raw or "").strip()
