@@ -127,12 +127,16 @@ def parse_decision(
         reasons.append(f"CO {co!r} は場に存在しない役職です")
         co = prior.co or SILENT
 
-    # 一度 CO したら翻せない。旧実装はラウンド間の一貫性を検査していなかった。
-    if prior.has_co and co != prior.co:
+    # 旧実装はラウンド間の一貫性を検査していなかった。ただし完全に固定すると、
+    # 黒出しされた人狼が占い師を騙って対抗 CO する定石が打てなくなる
+    # （実際の対局で人狼が反撃できず弱くなるのを確認した）。
+    # ``村人``/``黙秘`` からの後出し CO だけを許し、乗り換えと撤回は却下する。
+    if prior.co is not None and co != prior.co and not prior.is_weak:
         reasons.append(
-            f"あなたは既に「{prior.co}」を CO しています。同じ CO を維持してください"
+            f"あなたは既に「{prior.co}」を CO しています。"
+            "名乗った特殊役職を変えたり取り消したりはできません"
         )
-        co = prior.co or co
+        co = prior.co
 
     claim: Claim | None = None
     target = str(payload.get("claim_target") or NONE_SENTINEL).strip()

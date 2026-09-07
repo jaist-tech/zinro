@@ -84,6 +84,10 @@ def claims_table(state: GameState, viewer: PlayerId) -> str:
         parts = [f"{label}: CO={commitment.co or SILENT}"]
         if commitment.claim:
             parts.append(f"占い報告={commitment.claim.describe()}")
+        if commitment.switched:
+            # 後出し CO は許すが、隠さない。疑う材料として全員に見せる。
+            previous = "→".join(commitment.co_history)
+            parts.append(f"※以前は「{previous}」と名乗っていた")
         rows.append(" / ".join(parts))
     if not rows:
         return "（まだ誰も CO していません）"

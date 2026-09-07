@@ -75,7 +75,7 @@ class Engine:
         assert self.state is not None
         commitment = self.state.commitments[player]
         if decision.co and decision.co != commitment.co:
-            commitment.co = decision.co
+            commitment.note_co(decision.co)
         if decision.claim is not None:
             commitment.claim = decision.claim
 
@@ -301,10 +301,15 @@ class Engine:
         decision = self.npc.decide(state, speaker, round_no)
         self._commit(speaker, decision)
 
-        deltas: list[str] = []
-        text = self.npc.speak(state, speaker, decision, on_delta=deltas.append)
         # ストリームは体感速度のためのプレビュー。確定テキストは検査後のもの。
-        for delta in deltas:
+        generator = self.npc.speak_iter(state, speaker, decision)
+        text = ""
+        while True:
+            try:
+                delta = next(generator)
+            except StopIteration as stop:
+                text = stop.value
+                break
             yield ev.SpeechDelta(speaker=speaker, delta=delta)
 
         self._record(round_no, speaker, text)

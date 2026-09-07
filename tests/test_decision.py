@@ -215,3 +215,60 @@ def test_fallback_respects_an_existing_co():
     state = make_state()
     state.commitments["C"].co = "狩人"
     assert fallback_decision(state, "C", random.Random(0)).co == "狩人"
+
+
+# ---------------------------------------------------------------- 後出し CO
+def test_a_wolf_may_counter_co_after_being_accused():
+    """黒出しされた人狼の対抗 CO はワンナイト人狼の定石。
+
+    CO を完全に固定した最初の実装では、1 巡目に村人を名乗った人狼が
+    2 巡目で占い師を騙れず、実対局で明らかに弱くなった。
+    """
+    state = make_state()
+    state.commitments["A"].note_co("村人")
+    decision = parse_decision(
+        payload(co="占い", claim_target="B", claim_result="人狼", suspect="B", vote="B"),
+        state,
+        "A",
+    )
+    assert decision.co == "占い"
+    assert decision.claim == Claim("B", "人狼")
+
+
+def test_a_special_co_cannot_be_abandoned():
+    state = make_state()
+    state.commitments["C"].note_co("狩人")
+    with pytest.raises(DecisionRejected, match="変えたり取り消したり"):
+        parse_decision(payload(co="村人"), state, "C")
+
+
+def test_a_special_co_cannot_be_swapped_for_another():
+    state = make_state()
+    state.commitments["C"].note_co("狩人")
+    with pytest.raises(DecisionRejected, match="変えたり取り消したり"):
+        parse_decision(
+            payload(co="占い", claim_target="A", claim_result="人狼", vote="A"),
+            state,
+            "C",
+        )
+
+
+def test_the_switch_is_recorded_so_others_can_use_it():
+    """後出し CO は許すが隠さない。疑う材料として公開情報にする。"""
+    from zinro.prompts import claims_table
+
+    state = make_state()
+    state.commitments["A"].note_co("村人")
+    state.commitments["A"].note_co("占い")
+    state.commitments["A"].claim = Claim("B", "人狼")
+    assert state.commitments["A"].switched
+    assert state.commitments["A"].co_history == ["村人"]
+    assert "以前は「村人」" in claims_table(state, "USER")
+
+
+def test_a_weak_claim_is_not_treated_as_a_commitment():
+    state = make_state()
+    for weak in ("村人", "村長", "黙秘"):
+        state.commitments["C"].co = weak
+        state.commitments["C"].co_history = []
+        assert state.commitments["C"].is_weak

@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import random
-from typing import Callable
+from typing import Callable, Generator
 
 from . import guard
 from .config import Settings
@@ -117,9 +117,27 @@ class Npc:
         state: GameState,
         player: PlayerId,
         decision: Decision,
-        *,
-        on_delta: DeltaSink | None = None,
     ) -> str:
+        """非ストリームで台詞を得る（CLI 用）。"""
+        generator = self.speak_iter(state, player, decision, stream=False)
+        while True:
+            try:
+                next(generator)
+            except StopIteration as stop:
+                return stop.value
+
+    def speak_iter(
+        self,
+        state: GameState,
+        player: PlayerId,
+        decision: Decision,
+        *,
+        stream: bool = True,
+    ) -> Generator[str, None, str]:
+        """トークンを ``yield`` しながら台詞を生成し、確定テキストを ``return`` する。
+
+        UI は途中経過を表示でき、確定テキストは検査を通ったものだけになる。
+        """
         system = self._system(state, player)
         guide = self._guide(state, player)
         secrets = state.secret_lines(player)
@@ -138,14 +156,18 @@ class Npc:
             )
             self._log(f"speak/{player}/attempt{attempt}", user)
             try:
-                if on_delta is not None and attempt == 0:
-                    pieces = []
-                    for delta in self.client.chat_stream(system, user, seed_offset=attempt * 37):
+                if stream and attempt == 0:
+                    pieces: list[str] = []
+                    for delta in self.client.chat_stream(
+                        system, user, seed_offset=attempt * 37
+                    ):
                         pieces.append(delta)
-                        on_delta(delta)
+                        yield delta
                     raw = "".join(pieces)
                 else:
-                    raw = self.client.chat(system, user, seed_offset=attempt * 37).text
+                    raw = self.client.chat(
+                        system, user, seed_offset=attempt * 37
+                    ).text
             except OllamaError as exc:
                 self.client.usage.failures += 1
                 note = f"応答が得られませんでした（{exc}）"

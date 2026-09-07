@@ -1,0 +1,260 @@
+"""Gradio による Web UI。
+
+旧 ``gui.py`` は ``run.py`` を subprocess で起動し、stdout を 1 秒ごとに
+ポーリングして正規表現でフェーズを推測していた。問題は 3 つあった。
+
+* ``python3 run.py``（``-u`` なし）はパイプ越しに stdout がブロック
+  バッファされる。実測で 16 分間ログが 0 バイト = 画面が永久に空白。
+* 「いま発言を求めているのか投票を求めているのか」を UI が知る術がなく、
+  投票フェーズと質問フェーズの入力を案内できなかった。
+* ``share=True`` が固定で、起動ごとに公開トンネルが開いていた。
+* Gradio 5/6 で削除された引数（``bubble_full_width`` など）を使っており、
+  そもそも現行 Gradio では起動しなかった。
+
+ここではエンジンをプロセス内で駆動する。``Session.pending`` が
+``Prompt`` を保持しているので、入力欄は常に正しい形で提示できる。
+"""
+
+from __future__ import annotations
+
+import os
+import time
+from pathlib import Path
+
+import gradio as gr
+
+from zinro import events as ev
+from zinro.config import DEFAULT_HOST, DEFAULT_MODEL, Settings
+from zinro.llm import OllamaClient, OllamaError
+from zinro.roles import Role
+from zinro.session import Session
+from zinro.strategy import StrategyIndex
+
+ROOT = Path(__file__).resolve().parents[1]
+#: 索引は不変なので全セッションで共有する。
+INDEX = StrategyIndex(ROOT)
+
+#: 描画を間引く間隔。トークンごとに再描画すると UI が重くなる。
+REDRAW_INTERVAL = 0.12
+
+IDLE_STATUS = "▶ 「ゲーム開始」を押してください。"
+
+
+def discover_models() -> list[str]:
+    try:
+        models = OllamaClient(Settings()).available_models()
+    except OllamaError:
+        return [DEFAULT_MODEL]
+    return models or [DEFAULT_MODEL]
+
+
+def _paint(session: Session | None, status: str | None = None):
+    """セッションの状態を各コンポーネントの値に変換する。"""
+    if session is None:
+        return (
+            [],
+            "",
+            "",
+            "**待機中**",
+            "",
+            gr.update(visible=False),
+            gr.update(visible=False, choices=[], value=None),
+            status or IDLE_STATUS,
+        )
+
+    view = session.view
+    choices = session.awaiting_choice
+    return (
+        view.messages,
+        view.system_text,
+        view.role_card,
+        f"**{view.phase}**",
+        view.result,
+        gr.update(visible=session.awaiting_text),
+        gr.update(
+            visible=choices is not None,
+            choices=choices or [],
+            value=(choices[0] if choices else None),
+        ),
+        status if status is not None else session.prompt_message,
+    )
+
+
+def _pump(session: Session, stream):
+    """イベントを流しながら、間引いた頻度で UI を更新する。"""
+    last = 0.0
+    try:
+        for event in stream:
+            now = time.monotonic()
+            if isinstance(event, ev.SpeechDelta) and now - last < REDRAW_INTERVAL:
+                continue
+            last = now
+            yield _paint(session)
+    except OllamaError as exc:
+        yield _paint(session, status=f"⛔ {exc}")
+        return
+    yield _paint(session)
+
+
+# ---------------------------------------------------------------- ハンドラ
+def start_game(model, host, rounds, seed_text, disclose_names, state):
+    if state is not None and not state.done:
+        state.cancel()
+
+    disclose = {role: False for role in Role}
+    for name in disclose_names or []:
+        disclose[Role.parse(name)] = True
+
+    seed = None
+    text = (seed_text or "").strip()
+    if text:
+        try:
+            seed = int(text)
+        except ValueError:
+            yield None, *_paint(None, status="⛔ シードは整数で入力してください。")
+            return
+
+    settings = Settings(
+        model=model or DEFAULT_MODEL,
+        host=host or DEFAULT_HOST,
+        say_rounds=int(rounds),
+        seed=seed,
+        auto=False,
+        disclose=disclose,
+        log_dir=ROOT / "log",
+    )
+    session = Session(settings, index=INDEX, root=str(ROOT))
+    for painted in _pump(session, session.pump()):
+        yield session, *painted
+
+
+def submit_text(text, state):
+    if state is None or state.done or not state.awaiting_text:
+        yield state, *_paint(state, status="いまは入力を受け付けていません。")
+        return
+    for painted in _pump(state, state.reply(text or "")):
+        yield state, *painted
+
+
+def submit_choice(choice, state):
+    if state is None or state.done or state.awaiting_choice is None:
+        yield state, *_paint(state, status="いまは選択を受け付けていません。")
+        return
+    for painted in _pump(state, state.reply(choice or "")):
+        yield state, *painted
+
+
+def stop_game(state):
+    if state is not None and not state.done:
+        state.cancel()
+    return None, *_paint(None, status="🛑 対局を終了しました。")
+
+
+# ---------------------------------------------------------------- 画面
+CSS = """
+#syslog textarea { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; }
+#phase { text-align: center; }
+"""
+
+
+def build() -> gr.Blocks:
+    models = discover_models()
+    with gr.Blocks(title="LLM 駆動ワンナイト人狼") as demo:
+        session = gr.State(None)
+
+        gr.Markdown("# 🐺 LLM 駆動ワンナイト人狼")
+
+        with gr.Accordion("対局設定", open=True):
+            with gr.Row():
+                model = gr.Dropdown(
+                    models,
+                    value=models[0],
+                    label="モデル",
+                    allow_custom_value=True,
+                    scale=3,
+                )
+                host = gr.Textbox(DEFAULT_HOST, label="Ollama ホスト", scale=2)
+                rounds = gr.Slider(1, 4, value=2, step=1, label="発言の周回数", scale=2)
+                seed = gr.Textbox(
+                    "", label="シード（任意・再現用）", placeholder="42", scale=1
+                )
+            disclose = gr.CheckboxGroup(
+                [role.jp for role in Role if role is not Role.MAYOR],
+                label="難易度: あなたに開示する役職（何も選ばなければ通常難易度）",
+            )
+            with gr.Row():
+                start_btn = gr.Button("▶ ゲーム開始", variant="primary", scale=2)
+                stop_btn = gr.Button("⏹ 終了", scale=1)
+
+        with gr.Row():
+            with gr.Column(scale=3):
+                phase = gr.Markdown("**待機中**", elem_id="phase")
+                chat = gr.Chatbot(label="議論", height=520, show_label=False)
+                status = gr.Markdown(IDLE_STATUS)
+                with gr.Row(visible=False) as text_row:
+                    textbox = gr.Textbox(
+                        show_label=False,
+                        placeholder="発言・質問を入力して Enter",
+                        scale=5,
+                        autofocus=True,
+                    )
+                    send_btn = gr.Button("送信", variant="primary", scale=1)
+                with gr.Row(visible=False) as choice_row:
+                    choices = gr.Radio([], show_label=False, scale=4)
+                    choose_btn = gr.Button("決定", variant="primary", scale=1)
+            with gr.Column(scale=2):
+                rolecard = gr.Markdown("")
+                result = gr.Markdown("")
+                syslog = gr.Textbox(
+                    label="システムログ",
+                    lines=22,
+                    max_lines=22,
+                    interactive=False,
+                    elem_id="syslog",
+                )
+
+        # ``_paint`` の戻り値の順番に対応させる。
+        outputs = [
+            session,
+            chat,
+            syslog,
+            rolecard,
+            phase,
+            result,
+            text_row,
+            choice_row,
+            status,
+        ]
+
+        start_btn.click(
+            start_game,
+            inputs=[model, host, rounds, seed, disclose, session],
+            outputs=outputs,
+        )
+        stop_btn.click(stop_game, inputs=[session], outputs=outputs)
+
+        send_btn.click(
+            submit_text, inputs=[textbox, session], outputs=outputs
+        ).then(lambda: "", outputs=[textbox])
+        textbox.submit(
+            submit_text, inputs=[textbox, session], outputs=outputs
+        ).then(lambda: "", outputs=[textbox])
+        choose_btn.click(submit_choice, inputs=[choices, session], outputs=outputs)
+
+    return demo
+
+
+def main() -> None:
+    demo = build()
+    demo.queue(default_concurrency_limit=4).launch(
+        css=CSS,
+        server_name=os.environ.get("ZINRO_HOST", "0.0.0.0"),
+        server_port=int(os.environ.get("ZINRO_PORT", "7860")),
+        # 旧 gui.py は share=True 固定で、起動ごとに公開トンネルを開いていた。
+        share=os.environ.get("ZINRO_SHARE", "0") == "1",
+        show_error=True,
+    )
+
+
+if __name__ == "__main__":
+    main()

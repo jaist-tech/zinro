@@ -30,19 +30,43 @@ class Claim:
         return f"{self.target} は {self.result}"
 
 
+#: 「まだ本格的に名乗っていない」に等しい弱い主張。ここからの後出し CO は許す。
+WEAK_CLAIMS: frozenset[str] = frozenset({"村人", "村長", SILENT})
+
+
 @dataclass(slots=True)
 class Commitment:
     """あるプレイヤーが公の場で確定させた立場。
 
-    一度 CO したら翻せない、という制約をここで担保する。
+    ワンナイト人狼では、黒出しされた人狼が占い師を騙って対抗 CO するのが
+    定石なので、``村人``/``黙秘`` からの後出し CO は許可する。一方で
+    いちど名乗った特殊役職を捨てたり別の役職に乗り換えるのは認めない。
+    乗り換えを機械的に禁じるだけだと人狼が反撃できず弱くなりすぎ、
+    かといって自由にすると議論が破綻するため、履歴を残して
+    「以前は別の役職を名乗っていた」ことを公開情報にする。
     """
 
     co: str | None = None
     claim: Claim | None = None
+    co_history: list[str] = field(default_factory=list)
 
     @property
     def has_co(self) -> bool:
         return self.co is not None and self.co != SILENT
+
+    @property
+    def is_weak(self) -> bool:
+        return self.co is None or self.co in WEAK_CLAIMS
+
+    @property
+    def switched(self) -> bool:
+        """特殊役職 CO の前に別の名乗りがあったか。"""
+        return len([c for c in self.co_history if c != self.co]) > 0
+
+    def note_co(self, co: str) -> None:
+        if self.co is not None and self.co != co:
+            self.co_history.append(self.co)
+        self.co = co
 
 
 @dataclass(slots=True, frozen=True)
