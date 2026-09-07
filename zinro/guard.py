@@ -32,6 +32,14 @@ _ANSI = re.compile(
 #: 改行・タブを除く C0/C1 制御文字。
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
 
+#: 思考ブロック。``think=False`` なら出ないが、モデルによっては本文に
+#: ``<think>`` を混ぜてくる。タグだけ消すと思考の中身が発言として残るので、
+#: ブロックごと落とす。閉じタグが無い場合は以降すべてを捨てる。
+_THINK_BLOCK = re.compile(
+    r"<(?P<tag>think|thinking|reasoning)>.*?</(?P=tag)>"
+    r"|<(?:think|thinking|reasoning)>.*",
+    re.S | re.I,
+)
 _HTML_TAG = re.compile(r"</?[A-Za-z][^>]*>")
 _CODE_FENCE = re.compile(r"```.*?```", re.S)
 _INLINE_CODE = re.compile(r"`([^`]*)`")
@@ -62,6 +70,7 @@ def strip_terminal_noise(text: str) -> str:
 
 def strip_markup(text: str) -> str:
     """HTML タグと Markdown 記法を落として素の本文にする。"""
+    text = _THINK_BLOCK.sub(" ", text)
     text = _CODE_FENCE.sub(" ", text)
     text = _HTML_TAG.sub("", text)
     text = _INLINE_CODE.sub(r"\1", text)

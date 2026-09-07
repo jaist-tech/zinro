@@ -167,3 +167,24 @@ def test_answers_get_the_same_treatment_as_speeches():
     out = polish(dirty, "A", max_chars=260)
     assert "\x1b" not in out and "**" not in out
     assert out.startswith("私の質問に答えます")
+
+
+# ---------------------------------------------------------------- 思考ブロック
+def test_inline_think_blocks_are_dropped_with_their_contents():
+    """タグだけ消すと思考の中身が発言として残ってしまう。"""
+    raw = "<think>I am the seer. A is the wolf. Let me claim it.</think>私は占い師です。Aさんが人狼でした。"
+    out = polish(raw, "B", max_chars=260)
+    assert out.startswith("私は占い師です")
+    assert "seer" not in out and "wolf" not in out
+
+
+def test_an_unclosed_think_block_discards_the_rest():
+    raw = "私は占い師です。Aさんが人狼でした。<think>now what should I do"
+    out = polish(raw, "B", max_chars=260)
+    assert "now what" not in out
+    assert "私は占い師です" in out
+
+
+def test_a_reasoning_tag_variant_is_handled():
+    raw = "<reasoning>internal</reasoning>私は村人です。Aさんを疑っています。"
+    assert "internal" not in polish(raw, "B", max_chars=260)
