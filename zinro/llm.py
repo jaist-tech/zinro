@@ -102,7 +102,7 @@ class OllamaClient:
         self.usage = Usage()
 
     # ------------------------------------------------------------ 低レベル
-    def _post(self, path: str, payload: dict[str, Any], stream: bool = False):
+    def _post(self, path: str, payload: dict[str, Any]):
         url = f"{self.settings.host.rstrip('/')}{path}"
         request = urllib.request.Request(
             url,
@@ -236,7 +236,7 @@ class OllamaClient:
         started = time.monotonic()
         pieces: list[str] = []
         prompt_tokens = eval_tokens = 0
-        with self._post("/api/chat", payload, stream=True) as response:
+        with self._post("/api/chat", payload) as response:
             for raw in response:
                 line = raw.decode("utf-8", "replace").strip()
                 if not line:

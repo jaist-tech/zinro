@@ -44,7 +44,6 @@ from .state import SILENT, SKIP, GameState, PlayerId
 from .strategy import StrategyIndex
 
 DebugSink = Callable[[str, str], None]
-DeltaSink = Callable[[str], None]
 
 
 class Npc:

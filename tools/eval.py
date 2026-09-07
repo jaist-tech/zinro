@@ -167,11 +167,10 @@ def run_games(args: argparse.Namespace) -> Metrics:
         ballots = json.loads(engine.log.json_path.read_text("utf-8"))["ballots"]
         for voter, choice in ballots.items():
             metrics.votes += 1
+            unknown = choice != SKIP and choice not in ALL_PLAYERS
             if choice == voter:
                 metrics.self_votes += 1
-            if choice != SKIP and choice not in ALL_PLAYERS:
-                metrics.illegal_votes += 1
-            elif choice == voter:
+            if unknown or choice == voter:
                 metrics.illegal_votes += 1
 
         seer = state.holder_of(Role.SEER)
@@ -197,7 +196,7 @@ def run_games(args: argparse.Namespace) -> Metrics:
 
 
 # ---------------------------------------------------------------- 旧エンジンのログ採点
-LEGACY_SPEECH = re.compile(r"^([A-D]|USER):\s*(?!\(vote\))(.+)$")
+LEGACY_SPEECH = re.compile(r"^([A-D]|USER):[ \t]*(?!\(vote\))(\S.*)$")
 LEGACY_VOTE = re.compile(r"^([A-D]|USER):\s*\(vote\)\s*(.+)$")
 LEGACY_OUTCOME = re.compile(r"【決着】(.+)$")
 

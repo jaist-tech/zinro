@@ -216,9 +216,10 @@ class Session:
             return
         prompt = self.pending
         self.pending = None
-        if prompt.kind in {"speech", "question"}:
-            if value.strip():
-                self.view._bubble("USER", value.strip())
+        text = (value or "").strip()
+        terminator = text.lower() in {"done", "end", "終了", "skip"}
+        if prompt.kind in {"speech", "question"} and text and not terminator:
+            self.view._bubble("USER", text)
         self._to_send = value
         yield from self.pump()
 

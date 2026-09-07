@@ -147,6 +147,7 @@ class Engine:
         # ---------------- 投票 ----------------
         self.log.section("投票")
         ballots: Ballots = {}
+        runoff_ballots: Ballots = {}
         yield from self._collect_votes(state, ballots, ALL_PLAYERS, None)
 
         result = resolve_vote(ballots)
@@ -156,11 +157,10 @@ class Engine:
         if result.needs_runoff and settings.runoff_on_tie:
             yield ev.RunoffStart(candidates=result.tied)
             self.log.section(f"決選投票（{', '.join(result.tied)}）")
-            runoff: Ballots = {}
             yield from self._collect_votes(
-                state, runoff, ALL_PLAYERS, list(result.tied)
+                state, runoff_ballots, ALL_PLAYERS, list(result.tied)
             )
-            result = resolve_vote(runoff, after_runoff=True)
+            result = resolve_vote(runoff_ballots, after_runoff=True)
             yield ev.VoteTally(result=result, runoff=True)
             self.log.write(f"[決選集計] {result.tally}")
 
@@ -168,6 +168,9 @@ class Engine:
         reason = result.reason
 
         # ---------------- 独裁者 ----------------
+        # 独裁者の「投票先」には本投票の票を使う。決選投票は同票者だけに
+        # 選択肢が絞られるため、そちらを使うとリダイレクト先が一意に定まって
+        # しまい能力の意味がなくなる。
         effect = apply_dictator(executed, ballots, state.roles)
         if effect is not None:
             yield ev.DictatorFired(
@@ -228,6 +231,7 @@ class Engine:
                     for p, c in state.commitments.items()
                 },
                 "ballots": ballots,
+                "runoff_ballots": runoff_ballots or None,
                 "executed": executed,
                 "outcome": {
                     "camp": outcome.camp.value,
