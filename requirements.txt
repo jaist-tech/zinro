@@ -1,0 +1,7 @@
+# Runtime
+gradio>=5.0
+# Ollama is reached over its HTTP API with the standard library (urllib),
+# so no client SDK is required.
+
+# Development
+pytest>=8.0

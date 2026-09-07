@@ -4,7 +4,7 @@ import threading
 import queue
 import re
 
-RUN_CMD = ["python3", "run.py"]
+RUN_CMD = ["python3", "-u", "run.py"]
 
 class GameRunner:
     def __init__(self):
@@ -66,7 +66,7 @@ def send_input(user_text, chat_history, system_log):
         return chat_history, system_log, ""
     runner.send(user_text)
     if runner.phase == "talk":
-        chat_history.append(("USER 🙋", user_text))
+        chat_history.append({"role":"user","content":user_text})
     else:
         system_log += f"\n> USER: {user_text}"
     return chat_history, system_log, ""
@@ -97,9 +97,9 @@ def refresh_output(chat_history, system_log):
             if m:
                 spk, msg = m.groups()
                 icons = {"A": "🧠", "B": "🐺", "C": "🦉", "D": "🧙", "USER": "🙋"}
-                chat_history.append((f"{spk} {icons.get(spk,'')}", msg))
+                chat_history.append({"role":"assistant","content":f"**{spk} {icons.get(spk,'')}** {msg}"})
             else:
-                chat_history.append(("📜 SYSTEM", text))
+                chat_history.append({"role":"assistant","content":f"📜 SYSTEM {text}"})
         else:
             system_log += "\n" + text
 
@@ -116,17 +116,15 @@ with gr.Blocks(title="ワンナイト人狼 (横並び操作ボタン版)") as d
     # メインの二列レイアウト
     with gr.Row():
         # 💬 左：チャットウィンドウ
-        with gr.Column(scale=1.3):
+        with gr.Column(scale=13):
             gr.Markdown("### 💬 発言フェーズ（チャット表示）")
             chat_history = gr.Chatbot(
                 label=None,
                 height=600,
-                bubble_full_width=False,
-                show_copy_button=False,
             )
 
         # 📜 右：システムログ＋入力欄
-        with gr.Column(scale=1):
+        with gr.Column(scale=10):
             gr.Markdown("### 📜 システムログ")
             system_log = gr.Textbox(
                 label=None,
@@ -194,4 +192,4 @@ with gr.Blocks(title="ワンナイト人狼 (横並び操作ボタン版)") as d
         height: 600px !important;
     }
     """
-demo.launch(server_name="0.0.0.0", server_port=7860,share=True)
+demo.launch(server_name="0.0.0.0", server_port=7860, share=False)
