@@ -38,9 +38,15 @@ from zinro.strategy import StrategyIndex  # noqa: E402
 #: 明示している表現なので、出現数はそのまま失敗回数を意味する。
 FILLER_PATTERNS = (
     re.compile(r"様子を見"),
-    re.compile(r"^…?。?$"),
     re.compile(r"すみません、よく分かりません"),
 )
+
+#: 記号だけ、または情報を運べない長さの発言。
+#: 旧実装が実際に出した ``...`` は ASCII のピリオド 3 つで、
+#: 全角の ``…`` を想定した検出では取りこぼしていた。
+DEGENERATE = re.compile(r"^[\s.。．…・\-–—_]*$")
+#: これ未満は役職 CO も投票先も入らないので、発言として成立しない。
+MIN_MEANINGFUL_CHARS = 20
 
 ANSI = re.compile(r"\x1b")
 
@@ -54,6 +60,7 @@ class Metrics:
     illegal_votes: int = 0
     self_votes: int = 0
     leaks: int = 0
+    degenerate: int = 0
     ansi_artifacts: int = 0
     non_japanese: int = 0
     filler: int = 0
@@ -83,6 +90,7 @@ class Metrics:
                 "ansi_artifact": self._rate(self.ansi_artifacts, self.utterances),
                 "non_japanese": self._rate(self.non_japanese, self.utterances),
                 "filler_or_empty": self._rate(self.filler, self.utterances),
+                "degenerate_utterance": self._rate(self.degenerate, self.utterances),
                 "seer_misreport": self._rate(self.seer_lies, self.games),
                 "co_swap": self._rate(self.co_swaps, self.utterances),
             },
@@ -118,6 +126,8 @@ def _score_utterance(text: str, secrets: list[str], metrics: Metrics) -> None:
         metrics.non_japanese += 1
     if any(pattern.search(text) for pattern in FILLER_PATTERNS):
         metrics.filler += 1
+    if DEGENERATE.match(text) or len(text.strip()) < MIN_MEANINGFUL_CHARS:
+        metrics.degenerate += 1
     if any(marker in text for marker in SCAFFOLD_MARKERS) or find_secret_leak(
         text, secrets
     ):

@@ -188,3 +188,14 @@ def test_an_unclosed_think_block_discards_the_rest():
 def test_a_reasoning_tag_variant_is_handled():
     raw = "<reasoning>internal</reasoning>私は村人です。Aさんを疑っています。"
     assert "internal" not in polish(raw, "B", max_chars=260)
+
+
+# ---------------------------------------------------------------- 退化した発言
+def test_an_ascii_ellipsis_utterance_is_rejected():
+    """旧実装が実際に出した発言は ASCII のピリオド 3 つだった。
+
+    全角の ``…`` だけを想定した検出では取りこぼす。
+    """
+    assert inspect("...", min_chars=20) is not None
+    assert inspect("。", min_chars=20) is not None
+    assert inspect("・・・", min_chars=20) is not None
