@@ -10,4 +10,5 @@ venv/
 # Game artifacts
 log/
 eval_*.json
+bench.json
 *.local.toml
