@@ -153,3 +153,75 @@ def test_a_choice_prompt_sends_choices_to_the_radio_not_the_row(outputs, session
         for _ in session.reply(answer):
             pass
     pytest.fail("選択式の入力待ちが一度も出なかった")
+
+
+# ---------------------------------------------------------------- 吹き出しの重複
+def test_the_human_speech_appears_exactly_once(session):
+    """``Session.reply`` とエンジンの ``ev.Speech`` が二重に吹き出しを作っていた。
+
+    人間の手番には ``SpeechStart`` が出ないので ``_settle_live`` は
+    差し替え先を見つけられず、``_bubble`` に落ちて 2 つ目を足していた。
+    """
+    my_line = "私は村人です。Aさんの発言が曖昧で気になります。"
+    said = 0
+
+    for _ in session.pump():
+        pass
+    while not session.done and session.pending is not None:
+        prompt = session.pending
+        if prompt.kind == "speech":
+            answer = my_line
+            said += 1
+        elif prompt.kind == "question":
+            answer = "done"
+        else:
+            answer = prompt.options[0]
+        for _ in session.reply(answer):
+            pass
+
+    assert said >= 1
+    hits = [m for m in session.view.messages if my_line in m["content"]]
+    assert len(hits) == said, (
+        f"発言 {said} 回に対して吹き出しが {len(hits)} 個"
+    )
+
+
+def test_the_human_question_still_shows_up(session):
+    """質問は ``ev.Answer`` が回答者しか載せないので、消えてはいけない。"""
+    question = "A: あなたの役職は何ですか？"
+    asked = False
+
+    for _ in session.pump():
+        pass
+    while not session.done and session.pending is not None:
+        prompt = session.pending
+        if prompt.kind == "question" and not asked:
+            answer = question
+            asked = True
+        elif prompt.kind == "question":
+            answer = "done"
+        elif prompt.kind == "speech":
+            answer = "私は村人です。"
+        else:
+            answer = prompt.options[0]
+        for _ in session.reply(answer):
+            pass
+
+    assert asked
+    hits = [m for m in session.view.messages if question in m["content"]]
+    assert len(hits) == 1, f"質問の吹き出しが {len(hits)} 個"
+
+
+def test_the_terminator_does_not_become_a_bubble(session):
+    for _ in session.pump():
+        pass
+    while not session.done and session.pending is not None:
+        prompt = session.pending
+        answer = (
+            "done"
+            if prompt.kind == "question"
+            else ("私は村人です。" if prompt.kind == "speech" else prompt.options[0])
+        )
+        for _ in session.reply(answer):
+            pass
+    assert not [m for m in session.view.messages if m["content"].strip().endswith("done")]

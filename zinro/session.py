@@ -218,7 +218,10 @@ class Session:
         self.pending = None
         text = (value or "").strip()
         terminator = text.lower() in {"done", "end", "終了", "skip"}
-        if prompt.kind in {"speech", "question"} and text and not terminator:
+        # 発言はエンジンが ``ev.Speech`` として返してくるので、ここで足すと
+        # 同じ吹き出しが 2 つ並ぶ。質問は ``ev.Answer`` が回答者しか載せない
+        # ため、こちらで載せないと画面から消えてしまう。
+        if prompt.kind == "question" and text and not terminator:
             self.view._bubble("USER", text)
         self._to_send = value
         yield from self.pump()
