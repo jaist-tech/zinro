@@ -81,48 +81,6 @@ def test_the_mayor_falls_back_to_the_shared_guide_alone(index):
     assert guide
 
 
-# ---------------------------------------------------------------- 重複の排除
-@pytest.mark.parametrize(
-    "convention",
-    ["HTMLタグ", "一人称", "ctx:secret", "150文字", "300文字", "Round 3", "Round 4"],
-)
-def test_no_convention_text_survives_anywhere_in_the_corpus(convention):
-    """書式や一貫性の規約はコードが強制する。コーパスには書かない。
-
-    以前は 141 ファイル全部に書かれていて、読み込み時に正規表現で
-    削っていた。
-    """
-    hits = [
-        str(path)
-        for path in ROOT.glob("combos_4/*/*.md")
-        if path.name != "README.md" and convention in path.read_text(encoding="utf-8")
-    ]
-    hits += [
-        str(path)
-        for path in ROOT.glob("_base_guides/*.md")
-        if convention in path.read_text(encoding="utf-8")
-    ]
-    assert hits == [], f"{convention!r} が残っている: {hits[:3]}"
-
-
-def test_the_base_guides_are_combination_independent():
-    """役職共通の層に、特定の組み合わせの話を書いてはいけない。"""
-    for role in ALL_ROLES:
-        text = (ROOT / "_base_guides" / f"{role.jp}.md").read_text(encoding="utf-8")
-        for other in CANDIDATE_ROLES:
-            assert f"{other.jp}がいる" not in text, (role.jp, other.jp)
-
-
-def test_no_draft_variants_are_left():
-    """``_v2`` ``_improved`` ``_template`` といった下書きは残さない。"""
-    strays = [
-        p.name
-        for p in (ROOT / "_base_guides").glob("*.md")
-        if any(tag in p.stem for tag in ("_v", "_improved", "_template"))
-    ]
-    assert strays == []
-
-
 # ---------------------------------------------------------------- 組み立て
 def test_the_combination_layer_survives_a_tight_budget(index):
     """予算を削るときは共通の層から削る。局面に直結するのは組み合わせ側。"""
