@@ -73,6 +73,39 @@ def rules_digest(state: GameState) -> str:
     return "\n".join(lines)
 
 
+#: 投票の直前に、その役職にとって「勝ち」が何かを言い直す。
+#: ルールは system に書いてあるが、票と勝利条件を結びつけるのは別の作業で、
+#: 実際に狂人が自陣営の人狼へ投じ、吊人が他人に投じる事故が起きた。
+_VOTE_STAKES: dict[Role, str] = {
+    Role.WEREWOLF: (
+        "あなたが処刑されると人狼陣営の負けです。"
+        "自分以外に票が集まるように投票してください。"
+    ),
+    Role.MADMAN: (
+        "人狼が処刑されるとあなたの負けです。誰が人狼かは分かりませんが、"
+        "**人狼らしいと自分が思う相手には投票しない**のが有利です。"
+        "人狼ではなさそうな相手に票を集めてください。"
+    ),
+    Role.HANGED_MAN: (
+        "あなたは**自分が処刑されたときだけ**勝ちます。"
+        "他人に投票しても勝利には近づきません。"
+        "自分に票が集まる状況を作ることだけを考えてください。"
+    ),
+    Role.DICTATOR: (
+        "人狼を処刑できれば勝ちです。なお、あなたが処刑された場合は"
+        "**あなたの投票先が代わりに処刑される**ので、投票先は二重に重要です。"
+    ),
+    Role.SEER: "人狼を処刑できれば勝ちです。",
+    Role.HUNTER: "人狼を処刑できれば勝ちです。",
+    Role.VILLAGER: "人狼を処刑できれば勝ちです。",
+    Role.MAYOR: "人狼を処刑できれば勝ちです。",
+}
+
+
+def vote_stakes(role: Role) -> str:
+    return _VOTE_STAKES.get(role, "")
+
+
 def claims_table(state: GameState, viewer: PlayerId) -> str:
     """公開されている CO と占い報告の一覧。"""
     rows = []
@@ -203,17 +236,24 @@ def speak_prompt(
 def revote_prompt(
     state: GameState, player: PlayerId, options: list[str], note: str
 ) -> str:
-    return "\n\n".join(
-        [
-            note,
-            f"【公開されている主張】\n{claims_table(state, player)}",
-            f"【これまでの発言】\n{_transcript(state, 2400)}",
-            (
-                f"投票先を JSON で答えてください。選べるのは {', '.join(options)} だけです。\n"
-                "- vote: 投票先\n- reason: 40 字以内の理由"
-            ),
-        ]
+    blocks = [
+        note,
+        f"【あなたにとっての勝ち】\n{vote_stakes(state.roles[player])}",
+        f"【公開されている主張】\n{claims_table(state, player)}",
+        f"【これまでの発言】\n{_transcript(state, 2400)}",
+    ]
+    declared = state.commitments[player].declared_vote
+    if declared and declared in options:
+        blocks.append(
+            f"あなたは直前の発言で「{declared} に投票する」と公言しています。\n"
+            "特段の理由がなければそれを守ってください。"
+            "変えるなら reason にその理由を書いてください。"
+        )
+    blocks.append(
+        f"投票先を JSON で答えてください。選べるのは {', '.join(options)} だけです。\n"
+        "- vote: 投票先\n- reason: 40 字以内の理由"
     )
+    return "\n\n".join(blocks)
 
 
 def target_prompt(

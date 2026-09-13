@@ -56,7 +56,10 @@ python run.py --debug
 | オプション | 説明 |
 |-----------|------|
 | `--model <名前>` | 使用する Ollama モデル |
-| `--host <URL>` | Ollama の URL（既定 `http://localhost:11434`） |
+| `--provider <名前>` | `ollama`（既定）または `openai` |
+| `--base-url <URL>` | 接続先。`openai` は `/v1` まで含める |
+| `--api-key-env <名前>` | キーを読む環境変数（既定 `ZINRO_API_KEY`） |
+| `--extra <JSON>` | リクエストに混ぜる追加パラメータ |
 | `--roles <役職,...>` | 4 役職を固定（重複はエラー） |
 | `--rounds <n>` | 発言の周回数（既定 2） |
 | `--seed <n>` | 乱数シード。同じ値なら同じ対局になる |
@@ -65,6 +68,32 @@ python run.py --debug
 | `--think` | 思考モデルの思考出力を有効化（大幅に遅くなる） |
 | `--allow-wolfless` | 人狼不在の組み合わせも許可 |
 | `--disclose <役職,...>` | 指定役職の持ち主を人間に開示 |
+
+### 接続先を変える
+
+ローカルの Ollama が既定だが、OpenAI 互換 API にも繋げられる。
+ローカルモデルが遅くて試行錯誤しづらいときの逃げ道。
+
+```bash
+export ZINRO_API_KEY=...            # キーは環境変数からだけ受け取る
+python run.py --provider openai \
+  --base-url https://api.example.com/v1 \
+  --model <モデル名>
+```
+
+**API キーは引数で渡せない。** コマンドラインに書くと `ps` と
+シェル履歴に残るため。別の変数名を使うなら `--api-key-env OTHER_NAME`。
+
+事業者ごとに違う指定は `--extra` でそのまま通す。こちらで推測しない。
+
+```bash
+# 例: Ollama を OpenAI 互換エンドポイント経由で使い、思考を抑止する
+python run.py --provider openai --base-url http://localhost:11434/v1 \
+  --model qwen3.8:27b --extra '{"think": false}'
+```
+
+構造化出力は `response_format: json_schema` を使う。受け付けない相手には
+一度だけ `json_object` に落として、スキーマを指示文に添えて出し直す。
 
 ### Web UI
 

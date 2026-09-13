@@ -58,6 +58,9 @@ class Commitment:
     co: str | None = None
     claim: Claim | None = None
     co_history: list[str] = field(default_factory=list)
+    #: 直前の発言で公言した投票先。投票フェーズは別の呼び出しなので、
+    #: これを渡さないと「Xに投票します」と言った直後に Y へ投じてしまう。
+    declared_vote: str | None = None
 
     @property
     def has_co(self) -> bool:

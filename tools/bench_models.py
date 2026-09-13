@@ -33,7 +33,7 @@ from zinro.agent import Npc  # noqa: E402
 from zinro.config import Settings  # noqa: E402
 from zinro.decision import decision_schema  # noqa: E402
 from zinro.guard import inspect as guard_inspect  # noqa: E402
-from zinro.llm import OllamaClient, OllamaError  # noqa: E402
+from zinro.llm import LLMError, make_client  # noqa: E402
 from zinro.roles import Role  # noqa: E402
 from zinro.state import Divination, GameState, Utterance  # noqa: E402
 from zinro.strategy import StrategyIndex  # noqa: E402
@@ -78,7 +78,7 @@ def make_state() -> GameState:
 
 def bench(model: str, repeat: int, index: StrategyIndex) -> dict:
     settings = Settings(model=model, seed=7)
-    client = OllamaClient(settings)
+    client = make_client(settings)
     npc = Npc(client, settings, index, random.Random(0))
     state = make_state()
 
@@ -86,14 +86,14 @@ def bench(model: str, repeat: int, index: StrategyIndex) -> dict:
 
     try:
         client.preflight()
-    except OllamaError as exc:
+    except LLMError as exc:
         return {"model": model, "error": str(exc)}
 
     # ロードを含めない
     warm_start = time.monotonic()
     try:
         client.chat("あなたは日本語で答えます。", "「はい」と一言返してください。")
-    except OllamaError as exc:
+    except LLMError as exc:
         return {"model": model, "error": str(exc)}
     result["load_seconds"] = round(time.monotonic() - warm_start, 1)
 
@@ -111,7 +111,7 @@ def bench(model: str, repeat: int, index: StrategyIndex) -> dict:
             )
             if payload.get("vote"):
                 decide_ok += 1
-        except OllamaError:
+        except LLMError:
             pass
         decide_times.append(time.monotonic() - start)
 

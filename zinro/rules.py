@@ -33,6 +33,7 @@ def select_roles(
     rng: random.Random,
     fixed: tuple[Role, ...] | None = None,
     guarantee_wolf: bool = True,
+    must_include: Role | None = None,
 ) -> tuple[Role, ...]:
     """この対局で使う 4 役職を決める。
 
@@ -44,12 +45,17 @@ def select_roles(
         validate_role_set(fixed)
         return tuple(fixed)
 
+    required: list[Role] = []
     if guarantee_wolf:
-        others = [r for r in CANDIDATE_ROLES if r is not Role.WEREWOLF]
-        chosen = [Role.WEREWOLF, *rng.sample(others, 3)]
-    else:
-        chosen = rng.sample(list(CANDIDATE_ROLES), 4)
+        required.append(Role.WEREWOLF)
+    # 人間が役職を選んだなら、その役職は必ず場に出す。
+    # 「占い師を選んだのに占い師が出ない」を起こさないため。
+    if must_include is not None and must_include is not Role.MAYOR:
+        if must_include not in required:
+            required.append(must_include)
 
+    pool = [r for r in CANDIDATE_ROLES if r not in required]
+    chosen = [*required, *rng.sample(pool, 4 - len(required))]
     rng.shuffle(chosen)
     return tuple(chosen)
 
@@ -73,6 +79,8 @@ def assign_roles(
     rng: random.Random,
     players: tuple[PlayerId, ...],
     selected: tuple[Role, ...],
+    human: PlayerId | None = None,
+    human_role: Role | None = None,
 ) -> dict[PlayerId, Role]:
     """4 役職 + 村長を 5 人にランダムに配る。
 
@@ -84,8 +92,22 @@ def assign_roles(
             f"プレイヤー {len(players)} 人に対して役職 {len(selected)} + 村長 は配れません"
         )
     deck = [*selected, Role.MAYOR]
+
+    if human_role is None:
+        rng.shuffle(deck)
+        return dict(zip(players, deck))
+
+    if human is None:
+        raise ValueError("役職を指定するプレイヤーが指定されていません")
+    if human_role not in deck:
+        raise ValueError(
+            f"{human_role.jp} はこの対局の役職（{'、'.join(r.jp for r in deck)}）に含まれていません"
+        )
+    deck.remove(human_role)
     rng.shuffle(deck)
-    return dict(zip(players, deck))
+    assignment = dict(zip((p for p in players if p != human), deck))
+    assignment[human] = human_role
+    return {player: assignment[player] for player in players}
 
 
 # ---------------------------------------------------------------- 夜フェーズ

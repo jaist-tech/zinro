@@ -94,6 +94,7 @@ def snapshot(
             p: {
                 "co": c.co,
                 "co_history": list(c.co_history),
+                "declared_vote": c.declared_vote,
                 "claim": (
                     {"target": c.claim.target, "result": c.claim.result}
                     if c.claim
@@ -173,6 +174,7 @@ def restore(payload: dict[str, Any]) -> tuple[GameState, Progress]:
             co=raw.get("co"),
             claim=_parse_claim(raw.get("claim")),
             co_history=list(raw.get("co_history") or []),
+            declared_vote=raw.get("declared_vote"),
         )
         state.commitments[player] = commitment
 

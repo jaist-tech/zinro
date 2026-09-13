@@ -25,8 +25,14 @@ import gradio as gr
 
 from zinro import events as ev
 from zinro import store
-from zinro.config import DEFAULT_HOST, DEFAULT_MODEL, Settings
-from zinro.llm import OllamaClient, OllamaError
+from zinro.config import (
+    DEFAULT_MODEL,
+    DEFAULT_OLLAMA_URL,
+    PROVIDER_OLLAMA,
+    PROVIDER_OPENAI,
+    Settings,
+)
+from zinro.llm import LLMError, make_client
 from zinro.roles import Role
 from zinro.session import Session
 from zinro.strategy import StrategyIndex
@@ -43,8 +49,8 @@ IDLE_STATUS = "▶ 「ゲーム開始」を押してください。"
 
 def discover_models() -> list[str]:
     try:
-        models = OllamaClient(Settings()).available_models()
-    except OllamaError:
+        models = make_client(Settings()).available_models()
+    except LLMError:
         return [DEFAULT_MODEL]
     return models or [DEFAULT_MODEL]
 
@@ -105,7 +111,7 @@ def _pump(session: Session, stream):
                 continue
             last = now
             yield _paint(session)
-    except OllamaError as exc:
+    except LLMError as exc:
         yield _paint(session, status=f"⛔ {exc}")
         return
     yield _paint(session)
@@ -159,7 +165,7 @@ def select_history(ids, evt: gr.SelectData):
 
 
 # ---------------------------------------------------------------- ハンドラ
-def start_game(model, host, rounds, seed_text, disclose_names, state):
+def start_game(model, provider, base_url, rounds, seed_text, my_role_name, disclose_names, state):
     if state is not None and not state.done:
         state.cancel()
 
@@ -176,13 +182,19 @@ def start_game(model, host, rounds, seed_text, disclose_names, state):
             yield None, *_paint(None, status="⛔ シードは整数で入力してください。")
             return
 
+    human_role = None
+    if my_role_name and my_role_name != "おまかせ":
+        human_role = Role.parse(my_role_name)
+
     settings = Settings(
         model=model or DEFAULT_MODEL,
-        host=host or DEFAULT_HOST,
+        base_url=base_url or DEFAULT_OLLAMA_URL,
+        provider=provider or PROVIDER_OLLAMA,
         say_rounds=int(rounds),
         seed=seed,
         auto=False,
         disclose=disclose,
+        human_role=human_role,
         log_dir=ROOT / "log",
     )
     session = Session(settings, index=INDEX, root=str(ROOT))
@@ -190,7 +202,7 @@ def start_game(model, host, rounds, seed_text, disclose_names, state):
         yield session, *painted
 
 
-def resume_game(ident, model, host, state):
+def resume_game(ident, model, provider, base_url, state):
     """履歴で選んだ未完了の対局を続きから始める。"""
     if not ident:
         yield state, *_paint(state, status="続ける対局が選ばれていません。"), gr.update()
@@ -206,7 +218,8 @@ def resume_game(ident, model, host, state):
     cfg = saved.payload.get("settings") or {}
     settings = Settings(
         model=model or cfg.get("model") or DEFAULT_MODEL,
-        host=host or DEFAULT_HOST,
+        base_url=base_url or DEFAULT_OLLAMA_URL,
+        provider=provider or PROVIDER_OLLAMA,
         say_rounds=cfg.get("say_rounds", 2),
         seed=cfg.get("seed"),
         auto=False,
@@ -282,16 +295,33 @@ def build() -> gr.Blocks:
                             allow_custom_value=True,
                             scale=3,
                         )
-                        host = gr.Textbox(DEFAULT_HOST, label="Ollama ホスト", scale=2)
+                        provider = gr.Dropdown(
+                            [PROVIDER_OLLAMA, PROVIDER_OPENAI],
+                            value=PROVIDER_OLLAMA,
+                            label="プロバイダ",
+                            scale=1,
+                        )
+                        base_url = gr.Textbox(
+                            DEFAULT_OLLAMA_URL,
+                            label="接続先（openai は /v1 まで）",
+                            scale=2,
+                        )
                         rounds = gr.Slider(
                             1, 4, value=2, step=1, label="発言の周回数", scale=2
                         )
                         seed = gr.Textbox(
                             "", label="シード（任意・再現用）", placeholder="42", scale=1
                         )
+                    with gr.Row():
+                        my_role = gr.Dropdown(
+                            ["おまかせ", *(r.jp for r in Role)],
+                            value="おまかせ",
+                            label="あなたの役職（選ぶとその役職は必ず場に出ます）",
+                            scale=2,
+                        )
                     disclose = gr.CheckboxGroup(
                         [role.jp for role in Role if role is not Role.MAYOR],
-                        label="難易度: あなたに開示する役職（何も選ばなければ通常難易度）",
+                        label="難易度: 持ち主を教えてもらう役職（場に出す役職の指定ではありません）",
                     )
                     with gr.Row():
                         start_btn = gr.Button("▶ ゲーム開始", variant="primary", scale=2)
@@ -375,7 +405,7 @@ def build() -> gr.Blocks:
 
         start_btn.click(
             start_game,
-            inputs=[model, host, rounds, seed, disclose, session],
+            inputs=[model, provider, base_url, rounds, seed, my_role, disclose, session],
             outputs=outputs,
         )
         stop_btn.click(stop_game, inputs=[session], outputs=outputs)
@@ -402,7 +432,7 @@ def build() -> gr.Blocks:
         )
         resume_btn.click(
             resume_game,
-            inputs=[selected_id, model, host, session],
+            inputs=[selected_id, model, provider, base_url, session],
             outputs=[*outputs, tabs],
         )
 

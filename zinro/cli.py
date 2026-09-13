@@ -7,14 +7,22 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
 from . import events as ev
 from . import store
-from .config import DEFAULT_HOST, DEFAULT_MODEL, Settings
+from .config import (
+    DEFAULT_API_KEY_ENV,
+    DEFAULT_MODEL,
+    DEFAULT_OLLAMA_URL,
+    PROVIDER_OLLAMA,
+    PROVIDER_OPENAI,
+    Settings,
+)
 from .engine import Engine, drive
-from .llm import OllamaError
+from .llm import LLMError
 from .roles import Role
 from .rules import validate_role_set
 from .state import SKIP
@@ -25,13 +33,44 @@ BAR = "=" * 62
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="zinro",
-        description="LLM 駆動ワンナイト人狼（ローカル Ollama）",
+        description="LLM 駆動ワンナイト人狼（ローカル Ollama / OpenAI 互換 API）",
     )
-    parser.add_argument("--model", default=DEFAULT_MODEL, help="使用する Ollama モデル")
-    parser.add_argument("--host", default=DEFAULT_HOST, help="Ollama の URL")
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="使用するモデル名")
+    parser.add_argument(
+        "--provider",
+        choices=[PROVIDER_OLLAMA, PROVIDER_OPENAI],
+        default=PROVIDER_OLLAMA,
+        help="ollama（ローカル）か openai（OpenAI 互換 API）",
+    )
+    parser.add_argument(
+        "--base-url",
+        help=f"接続先。既定は {DEFAULT_OLLAMA_URL}。openai なら /v1 まで含める",
+    )
+    parser.add_argument(
+        "--extra",
+        metavar="JSON",
+        help=(
+            "リクエストに混ぜる追加パラメータ（JSON）。"
+            "例: --extra '{\"think\": false}'"
+        ),
+    )
+    parser.add_argument(
+        "--api-key-env",
+        default=DEFAULT_API_KEY_ENV,
+        metavar="NAME",
+        help=(
+            f"API キーを読む環境変数名（既定 {DEFAULT_API_KEY_ENV}）。"
+            "キー自体は引数で受け取らない（ps や履歴に残るため）"
+        ),
+    )
     parser.add_argument(
         "--roles",
         help="4 役職をカンマ区切りで固定（例: 人狼,占い,狩人,村人）",
+    )
+    parser.add_argument(
+        "--my-role",
+        metavar="役職",
+        help="自分の役職を指定（例: 占い）。指定した役職は必ず場に出る",
     )
     parser.add_argument("--rounds", type=int, default=2, help="発言の周回数")
     parser.add_argument("--seed", type=int, help="乱数シード（再現用）")
@@ -60,6 +99,27 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _parse_extra(raw: str | None) -> dict[str, object]:
+    if not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"エラー: --extra が JSON として読めません: {exc}")
+    if not isinstance(parsed, dict):
+        raise SystemExit("エラー: --extra は JSON オブジェクトで指定してください")
+    return parsed
+
+
+def _default_base_url(provider: str) -> str:
+    if provider == PROVIDER_OLLAMA:
+        return DEFAULT_OLLAMA_URL
+    raise SystemExit(
+        "エラー: --provider openai には --base-url が必要です"
+        "（例: --base-url https://api.example.com/v1）"
+    )
+
+
 def settings_from_args(args: argparse.Namespace) -> Settings:
     fixed = None
     if args.roles:
@@ -68,6 +128,15 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
             validate_role_set(fixed)
         except ValueError as exc:
             raise SystemExit(f"エラー: {exc}")
+
+    human_role = None
+    if args.my_role:
+        try:
+            human_role = Role.parse(args.my_role)
+        except ValueError as exc:
+            raise SystemExit(f"エラー: {exc}")
+        if args.auto:
+            raise SystemExit("エラー: --auto では自分の役職を指定できません")
 
     disclose = {role: False for role in Role}
     if args.disclose:
@@ -79,13 +148,17 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
 
     return Settings(
         model=args.model,
-        host=args.host,
+        provider=args.provider,
+        base_url=args.base_url or _default_base_url(args.provider),
+        api_key_env=args.api_key_env,
+        extra_body=_parse_extra(args.extra),
         say_rounds=max(1, args.rounds),
         seed=args.seed,
         auto=args.auto,
         debug=args.debug,
         think=args.think,
         fixed_roles=fixed,
+        human_role=human_role,
         guarantee_wolf=not args.allow_wolfless,
         disclose=disclose,
         log_dir=Path(args.log_dir),
@@ -222,7 +295,8 @@ def render(event: ev.Event) -> None:
                 f"\nLLM 呼び出し: {usage['calls']} 回 / "
                 f"合計 {usage['total_seconds']} 秒 / "
                 f"平均 {usage['mean_seconds']} 秒"
-                f"（再試行 {usage['retries']} 回, 失敗 {usage['failures']} 回）"
+                f"（再試行 {usage['retries']} 回, 失敗 {usage['failures']} 回, "
+                f"定型文での代替 {usage['fallbacks']} 回）"
             )
             if event.log_path:
                 print(f"ログ: {event.log_path}")
@@ -257,7 +331,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         for event in drive(engine, _ask):
             render(event)
-    except OllamaError as exc:
+    except LLMError as exc:
         print(f"\n[エラー] {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

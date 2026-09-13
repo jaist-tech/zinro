@@ -22,7 +22,7 @@ from . import store
 from .agent import Npc
 from .config import Settings
 from .decision import Decision
-from .llm import OllamaClient
+from .llm import BaseClient, make_client
 from .logbook import GameLog
 from .prompts import claims_table
 from .roles import Role
@@ -65,13 +65,15 @@ class Engine:
     def __init__(
         self,
         settings: Settings,
-        client: OllamaClient | None = None,
+        client: BaseClient | None = None,
         index: StrategyIndex | None = None,
         root: str | None = None,
         resume: store.SavedGame | None = None,
     ) -> None:
         self.settings = settings
-        self.client = client or OllamaClient(settings)
+        # ``client or ...`` は使わない。差し替えたクライアントが falsy でも
+        # 黙って既定に戻ってしまう。
+        self.client = client if client is not None else make_client(settings)
         # ``index or StrategyIndex(root)`` は使えない。StrategyIndex は __len__ を
         # 持つので、空の索引が falsy になって黙って差し替えられてしまう。
         self.index = index if index is not None else StrategyIndex(root)
@@ -136,6 +138,7 @@ class Engine:
             commitment.note_co(decision.co)
         if decision.claim is not None:
             commitment.claim = decision.claim
+        commitment.declared_vote = decision.vote
 
     def _record(self, round_no: int, speaker: PlayerId, text: str) -> None:
         assert self.state is not None and self.log is not None
@@ -165,14 +168,24 @@ class Engine:
             resumed = True
         else:
             settings = self.settings
+            human = None if settings.auto else HUMAN_PLAYER
             selected = select_roles(
-                self.rng, settings.fixed_roles, guarantee_wolf=settings.guarantee_wolf
+                self.rng,
+                settings.fixed_roles,
+                guarantee_wolf=settings.guarantee_wolf,
+                must_include=settings.human_role if human else None,
             )
-            roles = assign_roles(self.rng, ALL_PLAYERS, selected)
+            roles = assign_roles(
+                self.rng,
+                ALL_PLAYERS,
+                selected,
+                human=human,
+                human_role=settings.human_role if human else None,
+            )
             self.state = GameState(
                 players=ALL_PLAYERS,
                 roles=roles,
-                human=None if settings.auto else HUMAN_PLAYER,
+                human=human,
                 selected_roles=selected,
             )
             self.progress = Progress()

@@ -30,7 +30,7 @@ from .decision import (
     target_schema,
     vote_schema,
 )
-from .llm import OllamaClient, OllamaError
+from .llm import BaseClient, LLMError
 from .prompts import (
     answer_prompt,
     decide_prompt,
@@ -51,7 +51,7 @@ class Npc:
 
     def __init__(
         self,
-        client: OllamaClient,
+        client: BaseClient,
         settings: Settings,
         index: StrategyIndex,
         rng: random.Random,
@@ -95,7 +95,7 @@ class Npc:
                 payload = self.client.chat_json(
                     system, user, schema, seed_offset=attempt * 101 + round_no
                 )
-            except OllamaError as exc:
+            except LLMError as exc:
                 self.client.usage.failures += 1
                 notes = [f"応答が不正でした（{exc}）"]
                 continue
@@ -167,7 +167,7 @@ class Npc:
                     raw = self.client.chat(
                         system, user, seed_offset=attempt * 37
                     ).text
-            except OllamaError as exc:
+            except LLMError as exc:
                 self.client.usage.failures += 1
                 note = f"応答が得られませんでした（{exc}）"
                 continue
@@ -184,6 +184,12 @@ class Npc:
 
         # 決定は確定しているので、そこから台詞を組み立てる。
         # 旧実装の代替値 "様子を見ています。" はプロンプトが禁じている表現だった。
+        #
+        # ここに落ちたことは表に出す。実際、OpenAI 互換の推論モデルで
+        # 本文が常に空になり、1 局まるごと定型文で進んだのにログを
+        # 読むまで気づけなかった。
+        self.client.usage.fallbacks += 1
+        self._log(f"speak/{player}/fallback", note or "理由不明")
         return compose_utterance(decision, player)
 
     # ------------------------------------------------------------ 投票・指名
@@ -198,7 +204,7 @@ class Npc:
             choice = str(payload.get("vote", "")).strip()
             if choice in options:
                 return choice
-        except OllamaError:
+        except LLMError:
             self.client.usage.failures += 1
         return self.rng.choice(options)
 
@@ -213,7 +219,7 @@ class Npc:
             choice = str(payload.get("target", "")).strip()
             if choice in options:
                 return choice
-        except OllamaError:
+        except LLMError:
             self.client.usage.failures += 1
         return self.rng.choice(options)
 
@@ -244,7 +250,7 @@ class Npc:
             )
             try:
                 raw = self.client.chat(system, user, seed_offset=attempt * 53).text
-            except OllamaError as exc:
+            except LLMError as exc:
                 self.client.usage.failures += 1
                 note = f"応答が得られませんでした（{exc}）"
                 continue
