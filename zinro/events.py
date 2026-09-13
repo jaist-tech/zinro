@@ -45,6 +45,10 @@ class Setup(Event):
     players: tuple[PlayerId, ...]
     roles_in_play: tuple[Role, ...]
     human: PlayerId | None
+    #: この対局に実際に効くルール。NPC は system プロンプトで受け取っていたのに
+    #: 人間には出していなかった。「人狼が誰も襲わないまま終わった」という
+    #: 混乱は、一夜で終わる形式だと伝えていないことが原因。
+    rules: str = ""
 
 
 @dataclass(slots=True)

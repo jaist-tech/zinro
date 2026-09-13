@@ -224,6 +224,9 @@ def render(event: ev.Event) -> None:
                 + "、".join(role.jp for role in event.roles_in_play)
             )
             print(BAR)
+            if event.rules:
+                print(event.rules)
+                print(BAR)
         case ev.RoleReveal():
             print(f"\nあなた（{event.player}）の役職は【{event.role.jp}】です。")
             for line in event.secrets:

@@ -62,6 +62,7 @@ def _paint(session: Session | None, status: str | None = None):
             [],
             "",
             "",
+            "",
             "**待機中**",
             "",
             gr.update(visible=False),
@@ -78,6 +79,7 @@ def _paint(session: Session | None, status: str | None = None):
     return (
         list(view.messages),
         view.system_text,
+        view.rules,
         view.role_card,
         f"**{view.phase}**",
         view.result,
@@ -354,6 +356,11 @@ def build() -> gr.Blocks:
                             choices = gr.Radio([], show_label=False, scale=4)
                             choose_btn = gr.Button("決定", variant="primary", scale=1)
                     with gr.Column(scale=2):
+                        with gr.Accordion("📖 この対局のルール", open=True):
+                            rules = gr.Markdown(
+                                "対局を開始すると、この対局に実際に効くルールが"
+                                "ここに出ます。"
+                            )
                         rolecard = gr.Markdown("")
                         result = gr.Markdown("")
                         syslog = gr.Textbox(
@@ -391,6 +398,7 @@ def build() -> gr.Blocks:
             session,
             chat,
             syslog,
+            rules,
             rolecard,
             phase,
             result,

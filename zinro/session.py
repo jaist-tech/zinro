@@ -43,6 +43,7 @@ class View:
         self.phase: str = "待機中"
         self.finished: bool = False
         self.result: str = ""
+        self.rules: str = ""
         self.game_id: str = ""
         self.resumed_from: str = ""
         self._live_speaker: PlayerId | None = None
@@ -93,6 +94,7 @@ class View:
                 self._log(f"この対局に出ている役職: {names}")
                 if event.human:
                     self._log(f"あなたは {event.human} です。")
+                self.rules = event.rules
             case ev.RoleReveal():
                 lines = "\n".join(f"- {line}" for line in event.secrets)
                 self.role_card = (

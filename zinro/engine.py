@@ -24,7 +24,7 @@ from .config import Settings
 from .decision import Decision
 from .llm import BaseClient, make_client
 from .logbook import GameLog
-from .prompts import claims_table
+from .prompts import claims_table, rules_digest
 from .roles import Role
 from .rules import (
     Ballots,
@@ -204,6 +204,7 @@ class Engine:
             players=state.players,
             roles_in_play=(*state.selected_roles, Role.MAYOR),
             human=state.human,
+            rules=rules_digest(state),
         )
         if state.human is not None:
             yield ev.RoleReveal(
