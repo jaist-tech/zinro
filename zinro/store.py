@@ -17,7 +17,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -25,7 +25,6 @@ from typing import Any
 from .roles import Role
 from .rules import Outcome
 from .state import (
-    PHASE_DONE,
     SKIP,
     Claim,
     Commitment,
@@ -39,7 +38,7 @@ from .state import (
 STATUS_IN_PROGRESS = "in_progress"
 STATUS_FINISHED = "finished"
 
-#: 保存形式の版。読み戻しの互換判定に使う。
+#: 保存形式の版。これと一致しない記録は読まない。
 SCHEMA_VERSION = 2
 
 
@@ -71,9 +70,6 @@ def snapshot(
             "say_rounds": settings.say_rounds,
             "auto": settings.auto,
         },
-        # 旧形式との互換のため、model / seed は最上位にも残す。
-        "model": settings.model,
-        "seed": settings.seed,
         "players": list(state.players),
         "human": state.human,
         "roles_in_play": [role.jp for role in state.selected_roles],
@@ -98,8 +94,6 @@ def snapshot(
             p: {
                 "co": c.co,
                 "co_history": list(c.co_history),
-                # 旧形式は "B は 人狼" という表示用の文字列だけを持っていた。
-                # 復元できるよう構造化して保存し、読み戻しでは両方を受ける。
                 "claim": (
                     {"target": c.claim.target, "result": c.claim.result}
                     if c.claim
@@ -134,23 +128,15 @@ def snapshot(
 def _parse_claim(raw: Any) -> Claim | None:
     if not raw:
         return None
-    if isinstance(raw, dict):
-        return Claim(target=raw["target"], result=raw["result"])
-    # 旧形式の "B は 人狼"
-    if isinstance(raw, str) and " は " in raw:
-        target, _, result = raw.partition(" は ")
-        return Claim(target=target.strip(), result=result.strip().rstrip("。"))
-    return None
+    return Claim(target=raw["target"], result=raw["result"])
 
 
 def restore(payload: dict[str, Any]) -> tuple[GameState, Progress]:
     """保存データから ``GameState`` と ``Progress`` を組み立て直す。"""
-    missing = [k for k in ("players", "assignment", "roles_in_play") if k not in payload]
-    if missing or "human" not in payload:
+    if payload.get("schema") != SCHEMA_VERSION:
         raise IncompatibleSave(
-            "この記録は再開に必要な情報を持っていません"
-            f"（不足: {', '.join(missing or ['human'])}）。"
-            "v2 より前に保存された対局は閲覧のみ可能です。"
+            f"保存形式が違います（schema={payload.get('schema')!r}、"
+            f"対応しているのは {SCHEMA_VERSION}）。"
         )
 
     players = tuple(payload["players"])
@@ -190,12 +176,12 @@ def restore(payload: dict[str, Any]) -> tuple[GameState, Progress]:
         )
         state.commitments[player] = commitment
 
-    saved = payload.get("progress") or {}
+    saved = payload["progress"]
     progress = Progress(
-        phase=saved.get("phase", PHASE_DONE if payload.get("outcome") else "setup"),
-        questions_done=bool(saved.get("questions_done")),
-        ballots=dict(payload.get("ballots") or {}),
-        runoff_ballots=dict(payload.get("runoff_ballots") or {}),
+        phase=saved["phase"],
+        questions_done=bool(saved["questions_done"]),
+        ballots=dict(payload["ballots"] or {}),
+        runoff_ballots=dict(payload["runoff_ballots"] or {}),
     )
     return state, progress
 
@@ -232,49 +218,26 @@ def game_id(path: Path) -> str:
     return f"{path.parent.name}/{path.stem}"
 
 
-def timestamp_from_path(path: Path) -> str:
-    """``20260913/game_132142`` から日時を復元する。
-
-    v2 より前の記録は ``started_at`` を持たないが、ファイル名が
-    日付ディレクトリ + ``game_HHMMSS`` なので一覧には十分な情報がある。
-    """
-    date = path.parent.name
-    stamp = path.stem.replace("game_", "")
-    try:
-        parsed = datetime.strptime(f"{date}{stamp}", "%Y%m%d%H%M%S")
-    except ValueError:
-        return ""
-    return parsed.isoformat(timespec="seconds")
-
-
 def _summary(path: Path, payload: dict[str, Any]) -> GameSummary:
     outcome = payload.get("outcome") or {}
-    status = payload.get("status")
-    if status is None:
-        # v2 より前は status を持たない。勝敗があるなら完了とみなす。
-        status = STATUS_FINISHED if outcome else STATUS_IN_PROGRESS
+    settings = payload["settings"]
+    status = payload["status"]
+    assignment = payload["assignment"]
+    human = payload["human"]
 
-    settings = payload.get("settings") or {}
-    rounds = settings.get("say_rounds", 2)
-    seats = len(payload.get("players") or []) or 5
-    assignment = payload.get("assignment") or {}
-    human = payload.get("human")
-
-    fallback = timestamp_from_path(path)
-    started = payload.get("started_at") or fallback
     return GameSummary(
         id=game_id(path),
         path=path,
-        started_at=started,
-        updated_at=payload.get("updated_at") or started,
-        model=payload.get("model") or settings.get("model") or "?",
-        roles_in_play=list(payload.get("roles_in_play") or []),
+        started_at=payload["started_at"],
+        updated_at=payload["updated_at"],
+        model=settings["model"],
+        roles_in_play=list(payload["roles_in_play"]),
         human_role=assignment.get(human) if human else None,
         status=status,
-        outcome_label=outcome.get("label") or outcome.get("detail"),
-        said=len(payload.get("transcript") or []),
-        total_turns=rounds * seats,
-        resumable=(status != STATUS_FINISHED and "human" in payload),
+        outcome_label=outcome.get("label"),
+        said=len(payload["transcript"]),
+        total_turns=settings["say_rounds"] * len(payload["players"]),
+        resumable=status != STATUS_FINISHED,
     )
 
 
@@ -288,11 +251,18 @@ class SavedGame:
 
 
 def read(path: Path) -> dict[str, Any] | None:
+    """読める場合だけ辞書を返す。
+
+    書き込み途中で落ちた記録や、対応しない版の記録は ``None``。
+    一覧が例外で落ちるほうが困るので、黙って飛ばす。
+    """
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        # 書き込み途中で落ちた記録などは黙って飛ばす。一覧が壊れるほうが困る。
         return None
+    if not isinstance(payload, dict) or payload.get("schema") != SCHEMA_VERSION:
+        return None
+    return payload
 
 
 def list_games(log_dir: Path | str, kind: str = "game") -> list[GameSummary]:
@@ -303,7 +273,7 @@ def list_games(log_dir: Path | str, kind: str = "game") -> list[GameSummary]:
     summaries = []
     for path in root.glob("*/*.json"):
         payload = read(path)
-        if isinstance(payload, dict) and payload.get("assignment"):
+        if payload is not None:
             summaries.append(_summary(path, payload))
     summaries.sort(key=lambda s: (s.updated_at, s.id), reverse=True)
     return summaries
@@ -340,7 +310,7 @@ def open_game(log_dir: Path | str, ident: str, kind: str = "game") -> SavedGame:
     payload = read(path)
     if payload is None:
         raise IncompatibleSave(f"対局 {ident!r} の記録を読めません")
-    if payload.get("status") == STATUS_FINISHED or payload.get("outcome"):
+    if payload["status"] == STATUS_FINISHED:
         raise IncompatibleSave(f"対局 {ident!r} は既に決着しています")
     return SavedGame(id=game_id(path), path=path, payload=payload)
 
@@ -349,17 +319,16 @@ def open_game(log_dir: Path | str, ident: str, kind: str = "game") -> SavedGame:
 def describe(payload: dict[str, Any]) -> str:
     """1 対局の全文を Markdown にする。履歴表示と ``--show`` で共用。"""
     lines: list[str] = []
-    settings = payload.get("settings") or {}
-    roles = "、".join(payload.get("roles_in_play") or [])
-    human = payload.get("human")
+    settings = payload["settings"]
+    roles = "、".join(payload["roles_in_play"])
+    human = payload["human"]
 
-    lines.append(f"### {payload.get('started_at') or '（日時不明）'}")
+    lines.append(f"### {payload['started_at']}")
     lines.append("")
-    lines.append(f"- モデル: `{payload.get('model') or settings.get('model') or '?'}`")
+    lines.append(f"- モデル: `{settings['model']}`")
     lines.append(f"- 場の役職: {roles} + 村長")
     if human:
-        assignment = payload.get("assignment") or {}
-        lines.append(f"- あなた（{human}）: **{assignment.get(human, '?')}**")
+        lines.append(f"- あなた（{human}）: **{payload['assignment'][human]}**")
     if settings.get("seed") is not None:
         lines.append(f"- seed: `{settings['seed']}`")
 

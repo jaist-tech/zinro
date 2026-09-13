@@ -19,7 +19,7 @@ from zinro import store
 from zinro.config import Settings
 from zinro.engine import ALL_PLAYERS, Engine
 from zinro.roles import Role
-from zinro.state import PHASE_DONE, SKIP, Claim
+from zinro.state import PHASE_DONE, Claim
 from zinro.strategy import StrategyIndex
 
 COMBO = (Role.WEREWOLF, Role.SEER, Role.HUNTER, Role.VILLAGER)
@@ -104,13 +104,6 @@ def test_a_structured_claim_survives_the_round_trip(index, tmp_path):
     payload = json.loads(engine.log.json_path.read_text("utf-8"))
     state, _ = store.restore(payload)
     assert state.commitments["A"].claim == Claim("B", "人狼")
-
-
-def test_the_legacy_claim_string_is_still_readable():
-    """v2 以前は表示用の "B は 人狼" しか持っていなかった。"""
-    assert store._parse_claim("B は 人狼") == Claim("B", "人狼")
-    assert store._parse_claim({"target": "C", "result": "村人"}) == Claim("C", "村人")
-    assert store._parse_claim(None) is None
 
 
 # ---------------------------------------------------------------- 昼の途中で再開
@@ -226,54 +219,66 @@ def test_an_unfinished_game_is_listed_as_resumable(index, tmp_path):
     assert "進行中" in summary.progress_label
 
 
-def test_a_record_without_status_counts_as_finished(tmp_path):
-    """v2 より前の記録は status を持たない。"""
-    day = tmp_path / "game" / "20260101"
-    day.mkdir(parents=True)
-    (day / "game_010101.json").write_text(
-        json.dumps(
-            {
-                "model": "old",
-                "roles_in_play": ["人狼", "占い", "狩人", "村人"],
-                "assignment": {"A": "人狼", "B": "占い"},
-                "transcript": [],
-                "outcome": {"camp": "市民陣営", "detail": "勝利"},
-            },
-            ensure_ascii=False,
-        ),
-        encoding="utf-8",
-    )
-    summaries = store.list_games(tmp_path)
-    assert len(summaries) == 1
-    assert summaries[0].finished
-    # human を持たないので再開はできない（閲覧のみ）。
-    assert not summaries[0].resumable
-
-
-def test_the_timestamp_falls_back_to_the_filename(tmp_path):
-    day = tmp_path / "game" / "20260102"
-    day.mkdir(parents=True)
-    (day / "game_133000.json").write_text(
-        json.dumps({"assignment": {"A": "人狼"}}, ensure_ascii=False), encoding="utf-8"
-    )
-    assert store.list_games(tmp_path)[0].started_at == "2026-01-02T13:30:00"
-
-
 def test_broken_records_do_not_break_the_listing(tmp_path):
     day = tmp_path / "game" / "20260103"
     day.mkdir(parents=True)
     (day / "game_000001.json").write_text("{ truncated", encoding="utf-8")
     (day / "game_000002.txt").write_text("テキストだけ", encoding="utf-8")
     (day / "game_000003.json").write_text(
-        json.dumps({"assignment": {"A": "人狼"}, "transcript": []}), encoding="utf-8"
+        json.dumps(
+            {
+                "schema": store.SCHEMA_VERSION,
+                "status": store.STATUS_IN_PROGRESS,
+                "started_at": "2026-01-03T00:00:03",
+                "updated_at": "2026-01-03T00:00:03",
+                "settings": {"model": "m", "say_rounds": 2},
+                "players": ["A", "B", "C", "D", "USER"],
+                "human": "USER",
+                "assignment": {"A": "人狼"},
+                "roles_in_play": ["人狼"],
+                "transcript": [],
+                "progress": {"phase": "day", "questions_done": False},
+                "ballots": {},
+                "runoff_ballots": None,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
     )
     summaries = store.list_games(tmp_path)
     assert [s.id for s in summaries] == ["20260103/game_000003"]
 
 
-def test_restoring_a_record_without_resume_fields_is_refused():
-    with pytest.raises(store.IncompatibleSave, match="再開に必要"):
+def test_restoring_a_record_of_another_schema_is_refused():
+    with pytest.raises(store.IncompatibleSave, match="保存形式が違います"):
+        store.restore({"schema": 1, "transcript": []})
+    with pytest.raises(store.IncompatibleSave, match="保存形式が違います"):
         store.restore({"transcript": []})
+
+
+def test_records_of_an_older_format_are_ignored(tmp_path):
+    """互換コードは持たない。版が違う記録は一覧に出さない。"""
+    day = tmp_path / "game" / "20260101"
+    day.mkdir(parents=True)
+    (day / "game_010101.json").write_text(
+        json.dumps(
+            {
+                "model": "old",
+                "assignment": {"A": "人狼"},
+                "transcript": [],
+                "outcome": {"camp": "市民陣営"},
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    assert store.list_games(tmp_path) == []
+    assert store.read(day / "game_010101.json") is None
+
+
+def test_a_claim_must_be_structured():
+    assert store._parse_claim({"target": "C", "result": "村人"}) == Claim("C", "村人")
+    assert store._parse_claim(None) is None
 
 
 # ---------------------------------------------------------------- 閲覧

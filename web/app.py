@@ -154,9 +154,7 @@ def select_history(ids, evt: gr.SelectData):
         payload = store.load(ROOT / "log", ident)
     except (FileNotFoundError, store.IncompatibleSave) as exc:
         return f"⛔ {exc}", gr.update(interactive=False), ""
-    resumable = payload.get("status") == store.STATUS_IN_PROGRESS and (
-        "human" in payload
-    )
+    resumable = payload["status"] == store.STATUS_IN_PROGRESS
     return store.describe(payload), gr.update(interactive=resumable), ident
 
 
