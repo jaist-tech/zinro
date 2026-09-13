@@ -13,6 +13,15 @@ from .roles import Role
 
 PlayerId = str
 
+#: 進行段階。``Progress.phase`` が取る値。
+PHASE_SETUP = "setup"
+PHASE_NIGHT = "night"
+PHASE_DAY = "day"
+PHASE_QUESTION = "question"
+PHASE_VOTE = "vote"
+PHASE_RUNOFF = "runoff"
+PHASE_DONE = "done"
+
 #: 「処刑なし」を選ぶ投票先。
 SKIP = "SKIP"
 #: CO しないことを明示する選択肢。
@@ -89,6 +98,40 @@ class Utterance:
 
     def as_log_line(self) -> str:
         return f"{self.speaker}: {self.text}"
+
+
+@dataclass(slots=True)
+class Progress:
+    """対局が進行のどこまで来たかを、直列化できる形で持つ。
+
+    ``Engine.run()`` はジェネレータなので、進行位置は本来その局所変数に
+    しか存在せず、プロセスが落ちると失われる（ジェネレータは pickle できない）。
+
+    ただし位置の**ほとんどは保存済みのデータから導出できる**ので、
+    カーソルを二重管理はしない。
+
+    * 昼の何巡目・誰の番か → ``len(transcript)``（``day_cursor``）
+    * 夜が済んだか → ``GameState.divination`` の有無
+    * 投票の残り → ``ballots`` に居ない生存者
+
+    明示的に要るのは段階そのものと、データから判別できない
+    「質問フェーズを終えたか」（0 回で抜けることがある）だけ。
+    """
+
+    phase: str = PHASE_SETUP
+    questions_done: bool = False
+    ballots: dict[PlayerId, str] = field(default_factory=dict)
+    runoff_ballots: dict[PlayerId, str] = field(default_factory=dict)
+
+    def day_cursor(self, said: int, seats: int) -> tuple[int, int]:
+        """発言済みの数から「次は何巡目の誰か」を割り出す。"""
+        if seats <= 0:
+            return 1, 0
+        return said // seats + 1, said % seats
+
+    @property
+    def finished(self) -> bool:
+        return self.phase == PHASE_DONE
 
 
 @dataclass(slots=True)

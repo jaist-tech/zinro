@@ -37,7 +37,28 @@ class GameLog:
         self.write(f"=== {title} ===")
 
     def dump_json(self, payload: dict[str, Any]) -> None:
-        self.meta.update(payload)
-        self.json_path.write_text(
-            json.dumps(self.meta, ensure_ascii=False, indent=2), encoding="utf-8"
+        """進行状況を書き出す。
+
+        増分保存では毎回いまの全体像を書くので、以前の内容へ**マージしない**。
+        マージすると、決着が付く前の古い ``outcome`` などが残ってしまう。
+        書き込み中に落ちても元が壊れないよう、一時ファイル経由で置き換える。
+        """
+        self.meta = payload
+        tmp = self.json_path.with_suffix(".json.tmp")
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8"
         )
+        tmp.replace(self.json_path)
+
+    @classmethod
+    def reopen(cls, json_path: Path) -> "GameLog":
+        """既存の対局ログを、追記できる形で開き直す。"""
+        log = cls.__new__(cls)
+        log.dir = json_path.parent
+        log.json_path = json_path
+        log.text_path = json_path.with_suffix(".txt")
+        log.started_at = datetime.now()
+        log._lines = []
+        log.meta = {}
+        log.write(f"# --- 再開: {datetime.now():%Y-%m-%d %H:%M:%S} ---")
+        return log

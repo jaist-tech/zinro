@@ -71,6 +71,22 @@ class NightResolved(Event):
 
 
 @dataclass(slots=True)
+class Resumed(Event):
+    """保存された対局を途中から再開した。"""
+
+    game_id: str
+    phase: str
+    said: int
+
+
+@dataclass(slots=True)
+class Saved(Event):
+    """進行状況を書き出した。UI が「保存済み」を出すために使う。"""
+
+    game_id: str
+
+
+@dataclass(slots=True)
 class RoundStart(Event):
     round: int
     total: int
@@ -94,6 +110,8 @@ class Speech(Event):
     round: int
     #: デバッグ表示用。確定した決定の要約。
     decision: str | None = None
+    #: 再開時に過去の発言を流し直したもの。新しく生成したものではない。
+    replayed: bool = False
 
 
 @dataclass(slots=True)
@@ -101,6 +119,7 @@ class Answer(Event):
     responder: PlayerId
     question: str
     text: str
+    replayed: bool = False
 
 
 @dataclass(slots=True)

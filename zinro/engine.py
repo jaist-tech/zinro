@@ -12,9 +12,13 @@ CLI と Web UI はこの 1 本の流れを描画するだけになる。
 from __future__ import annotations
 
 import random
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
 from typing import Any, Generator, Iterable
 
 from . import events as ev
+from . import store
 from .agent import Npc
 from .config import Settings
 from .decision import Decision
@@ -34,7 +38,20 @@ from .rules import (
     resolve_vote,
     select_roles,
 )
-from .state import SKIP, Claim, GameState, PlayerId, Utterance
+from .state import (
+    PHASE_DAY,
+    PHASE_SETUP,
+    PHASE_DONE,
+    PHASE_NIGHT,
+    PHASE_QUESTION,
+    PHASE_RUNOFF,
+    PHASE_VOTE,
+    SKIP,
+    GameState,
+    PlayerId,
+    Progress,
+    Utterance,
+)
 from .strategy import StrategyIndex
 
 LLM_PLAYERS: tuple[PlayerId, ...] = ("A", "B", "C", "D")
@@ -51,6 +68,7 @@ class Engine:
         client: OllamaClient | None = None,
         index: StrategyIndex | None = None,
         root: str | None = None,
+        resume: store.SavedGame | None = None,
     ) -> None:
         self.settings = settings
         self.client = client or OllamaClient(settings)
@@ -66,7 +84,40 @@ class Engine:
         self.npc = Npc(self.client, settings, self.index, self.rng, self._debug_sink)
         self.log: GameLog | None = None
         self.state: GameState | None = None
+        self.progress = Progress()
+        self._resume = resume
+        self._started_at: datetime | None = None
         self._debug_lines: list[str] = []
+
+    @property
+    def game_id(self) -> str:
+        return store.game_id(self.log.json_path) if self.log else ""
+
+    # ------------------------------------------------------------ 保存
+    def _save(self, *, outcome=None, executed: PlayerId | None = None) -> None:
+        """いまの進行状況を書き出す。
+
+        旧実装は終局時に 1 回だけ書いていたので、途中で落ちると記録が
+        残らなかった（実測: .txt 13 件に対し .json 8 件）。
+        """
+        if self.log is None or self.state is None:
+            return
+        self.log.dump_json(
+            store.snapshot(
+                self.state,
+                self.progress,
+                self.settings,
+                self.client.usage.summary(),
+                outcome=outcome,
+                executed=executed,
+                started_at=self._started_at,
+                debug=self._debug_lines if self.settings.debug else None,
+            )
+        )
+
+    def _enter(self, phase: str) -> None:
+        self.progress.phase = phase
+        self._save()
 
     # ------------------------------------------------------------ 補助
     def _debug_sink(self, label: str, text: str) -> None:
@@ -92,82 +143,159 @@ class Engine:
         self.log.write(f"{speaker}: {text}")
 
     # ------------------------------------------------------------ 本体
-    def run(self) -> EventStream:
-        settings = self.settings
-        self.client.preflight()
+    # ------------------------------------------------------------ 立ち上げ
+    def _bootstrap(self) -> Generator[ev.Event, Any, bool]:
+        """新規に配役するか、保存から復元する。再開なら True を返す。"""
+        if self._resume is not None:
+            saved = self._resume
+            self.state, self.progress = store.restore(saved.payload)
+            cfg = saved.payload.get("settings") or {}
+            # 周回数は保存側が正典。途中で設定を変えられると位置がずれる。
+            self.settings = replace(
+                self.settings,
+                say_rounds=cfg.get("say_rounds", self.settings.say_rounds),
+                auto=cfg.get("auto", self.settings.auto),
+            )
+            self.npc.settings = self.settings
+            self.log = GameLog.reopen(saved.path)
+            started = saved.payload.get("started_at")
+            self._started_at = (
+                datetime.fromisoformat(started) if started else datetime.now()
+            )
+            resumed = True
+        else:
+            settings = self.settings
+            selected = select_roles(
+                self.rng, settings.fixed_roles, guarantee_wolf=settings.guarantee_wolf
+            )
+            roles = assign_roles(self.rng, ALL_PLAYERS, selected)
+            self.state = GameState(
+                players=ALL_PLAYERS,
+                roles=roles,
+                human=None if settings.auto else HUMAN_PLAYER,
+                selected_roles=selected,
+            )
+            self.progress = Progress()
+            self.log = GameLog(settings.log_dir)
+            self._started_at = self.log.started_at
+            self.log.write(f"# モデル: {settings.model}")
+            self.log.write(
+                f"# 役職: {', '.join(r.jp for r in selected)} + 村長"
+            )
+            if settings.seed is not None:
+                self.log.write(f"# seed: {settings.seed}")
+            resumed = False
 
-        selected = select_roles(
-            self.rng, settings.fixed_roles, guarantee_wolf=settings.guarantee_wolf
-        )
-        roles = assign_roles(self.rng, ALL_PLAYERS, selected)
-        human = None if settings.auto else HUMAN_PLAYER
-        state = GameState(
-            players=ALL_PLAYERS, roles=roles, human=human, selected_roles=selected
-        )
-        self.state = state
-        self.log = GameLog(settings.log_dir)
-        self.log.write(f"# モデル: {settings.model}")
-        self.log.write(f"# 役職: {', '.join(r.jp for r in selected)} + 村長")
-        if settings.seed is not None:
-            self.log.write(f"# seed: {settings.seed}")
-
+        state = self.state
         yield ev.Setup(
-            players=ALL_PLAYERS,
-            roles_in_play=(*selected, Role.MAYOR),
-            human=human,
+            players=state.players,
+            roles_in_play=(*state.selected_roles, Role.MAYOR),
+            human=state.human,
         )
-
-        if human is not None:
+        if state.human is not None:
             yield ev.RoleReveal(
-                player=human, role=roles[human], secrets=state.secret_lines(human)
+                player=state.human,
+                role=state.roles[state.human],
+                secrets=state.secret_lines(state.human),
+            )
+        if not resumed:
+            self._save()
+        return resumed
+
+    def _replay(self, state: GameState) -> EventStream:
+        """再開時に、これまでの発言と質問を流し直して画面を復元する。"""
+        for utterance in state.transcript:
+            yield ev.Speech(
+                speaker=utterance.speaker,
+                text=utterance.text,
+                round=utterance.round,
+                replayed=True,
+            )
+        for target, question, answer in state.questions:
+            yield ev.Answer(
+                responder=target, question=question, text=answer, replayed=True
             )
 
+    # ------------------------------------------------------------ 本体
+    def run(self) -> EventStream:
+        self.client.preflight()
+        resumed = yield from self._bootstrap()
+        settings, state, progress = self.settings, self.state, self.progress
+
         # ---------------- 夜 ----------------
-        self.log.section("夜")
+        if progress.phase == PHASE_SETUP:
+            self.log.section("夜")
+            self._enter(PHASE_NIGHT)
         yield from self._night(state)
+        if progress.phase == PHASE_NIGHT:
+            self.log.section("昼")
+            self._enter(PHASE_DAY)
 
         disclosure = self._disclosure_lines(state)
         if disclosure:
             yield ev.Disclosure(disclosure)
 
+        if resumed:
+            yield from self._replay(state)
+            yield ev.Resumed(
+                game_id=self.game_id,
+                phase=progress.phase,
+                said=len(state.transcript),
+            )
+
         # ---------------- 昼 ----------------
-        self.log.section("昼")
-        for round_no in range(1, settings.say_rounds + 1):
-            yield ev.RoundStart(round=round_no, total=settings.say_rounds)
-            for speaker in ALL_PLAYERS:
-                if speaker == human:
-                    text = yield ev.Prompt(
-                        kind="speech",
-                        message=f"[{speaker}] あなたの発言を入力してください",
-                        free_text=True,
-                    )
-                    text = (text or "").strip() or "（無言）"
-                    self._record(round_no, speaker, text)
-                    yield ev.Speech(speaker=speaker, text=text, round=round_no)
-                else:
-                    yield from self._npc_turn(state, speaker, round_no)
+        if progress.phase == PHASE_DAY:
+            seats = len(ALL_PLAYERS)
+            start_round, start_index = progress.day_cursor(
+                len(state.transcript), seats
+            )
+            for round_no in range(start_round, settings.say_rounds + 1):
+                yield ev.RoundStart(round=round_no, total=settings.say_rounds)
+                begin = start_index if round_no == start_round else 0
+                for speaker in ALL_PLAYERS[begin:]:
+                    if speaker == state.human:
+                        text = yield ev.Prompt(
+                            kind="speech",
+                            message=f"[{speaker}] あなたの発言を入力してください",
+                            free_text=True,
+                        )
+                        text = (text or "").strip() or "（無言）"
+                        self._record(round_no, speaker, text)
+                        self._save()
+                        yield ev.Speech(
+                            speaker=speaker, text=text, round=round_no
+                        )
+                    else:
+                        yield from self._npc_turn(state, speaker, round_no)
+            self._enter(PHASE_QUESTION)
 
         # ---------------- 質問 ----------------
-        if human is not None:
-            yield from self._question_phase(state, human)
+        if progress.phase == PHASE_QUESTION:
+            if state.human is not None and not progress.questions_done:
+                yield from self._question_phase(state, state.human)
+            progress.questions_done = True
+            self.log.section("投票")
+            self._enter(PHASE_VOTE)
 
         # ---------------- 投票 ----------------
-        self.log.section("投票")
-        ballots: Ballots = {}
-        runoff_ballots: Ballots = {}
-        yield from self._collect_votes(state, ballots, ALL_PLAYERS, None)
+        if progress.phase == PHASE_VOTE:
+            yield from self._collect_votes(
+                state, progress.ballots, ALL_PLAYERS, None
+            )
 
-        result = resolve_vote(ballots)
+        result = resolve_vote(progress.ballots)
         yield ev.VoteTally(result=result)
         self.log.write(f"[集計] {result.tally}")
 
         if result.needs_runoff and settings.runoff_on_tie:
+            if progress.phase != PHASE_RUNOFF:
+                self.log.section(f"決選投票（{', '.join(result.tied)}）")
+                self._enter(PHASE_RUNOFF)
             yield ev.RunoffStart(candidates=result.tied)
-            self.log.section(f"決選投票（{', '.join(result.tied)}）")
             yield from self._collect_votes(
-                state, runoff_ballots, ALL_PLAYERS, list(result.tied)
+                state, progress.runoff_ballots, ALL_PLAYERS, list(result.tied)
             )
-            result = resolve_vote(runoff_ballots, after_runoff=True)
+            result = resolve_vote(progress.runoff_ballots, after_runoff=True)
             yield ev.VoteTally(result=result, runoff=True)
             self.log.write(f"[決選集計] {result.tally}")
 
@@ -178,7 +306,7 @@ class Engine:
         # 独裁者の「投票先」には本投票の票を使う。決選投票は同票者だけに
         # 選択肢が絞られるため、そちらを使うとリダイレクト先が一意に定まって
         # しまい能力の意味がなくなる。
-        effect = apply_dictator(executed, ballots, state.roles)
+        effect = apply_dictator(executed, progress.ballots, state.roles)
         if effect is not None:
             yield ev.DictatorFired(
                 dictator=effect.dictator, redirected_to=effect.redirected_to
@@ -196,7 +324,7 @@ class Engine:
             self.log.write(f"【処刑なし】{(reason or NoExecution.TIE).value}")
             hunter = hunter_on_duty(executed, state.roles)
             if hunter is not None:
-                target = yield from self._hunter_turn(state, hunter, human)
+                target = yield from self._hunter_turn(state, hunter, state.human)
                 executed = target
                 reason = None
 
@@ -210,84 +338,51 @@ class Engine:
         for player in ALL_PLAYERS:
             self.log.write(f"{player}: {state.roles[player].jp}")
 
-        usage = self.client.usage.summary()
-        self.log.dump_json(
-            {
-                "model": settings.model,
-                "seed": settings.seed,
-                "roles_in_play": [r.jp for r in selected],
-                "assignment": {p: state.roles[p].jp for p in ALL_PLAYERS},
-                "divination": (
-                    {
-                        "seer": state.divination.seer,
-                        "target": state.divination.target,
-                        "seen": state.divination.seen,
-                    }
-                    if state.divination
-                    else None
-                ),
-                "transcript": [
-                    {"round": u.round, "speaker": u.speaker, "text": u.text}
-                    for u in state.transcript
-                ],
-                "commitments": {
-                    p: {
-                        "co": c.co,
-                        "claim": c.claim.describe() if c.claim else None,
-                    }
-                    for p, c in state.commitments.items()
-                },
-                "ballots": ballots,
-                "runoff_ballots": runoff_ballots or None,
-                "executed": executed,
-                "outcome": {
-                    "camp": outcome.camp.value,
-                    "solo": outcome.solo.jp if outcome.solo else None,
-                    "detail": outcome.detail,
-                },
-                "usage": usage,
-                "debug": self._debug_lines if settings.debug else [],
-            }
-        )
+        progress.phase = PHASE_DONE
+        self._save(outcome=outcome, executed=executed)
 
         yield ev.GameOver(
             outcome=outcome,
             executed=executed,
             reveal={p: state.roles[p] for p in ALL_PLAYERS},
             log_path=str(self.log.text_path),
-            usage=usage,
+            usage=self.client.usage.summary(),
         )
 
     # ------------------------------------------------------------ 夜
     def _night(self, state: GameState) -> EventStream:
+        """占いを解決する。
+
+        再開時にもう一度呼ばれても占い直さない（``divination`` があれば
+        結果を流すだけ）。同じ夜を二度実行すると結果が変わってしまう。
+        """
         seer = state.holder_of(Role.SEER)
         if seer is None:
-            self.log.write("[夜] 占い師は不在です。")
             yield ev.NightResolved("[夜] このゲームに占い師はいません。")
             return
 
-        options = divination_candidates(state.players, seer)
-        if seer == state.human:
-            target = yield ev.Prompt(
-                kind="divine",
-                message="占う相手を選んでください",
-                options=options,
-            )
-            target = target if target in options else self.rng.choice(options)
-        else:
-            target = self.npc.choose_target(
-                state,
-                seer,
-                options,
-                "あなたは占い師です。夜のうちに 1 人を占います。"
-                "最も情報価値が高いと思う相手を選んでください。",
-            )
+        if state.divination is None:
+            options = divination_candidates(state.players, seer)
+            if seer == state.human:
+                target = yield ev.Prompt(
+                    kind="divine",
+                    message="占う相手を選んでください",
+                    options=options,
+                )
+                target = target if target in options else self.rng.choice(options)
+            else:
+                target = self.npc.choose_target(
+                    state,
+                    seer,
+                    options,
+                    "あなたは占い師です。夜のうちに 1 人を占います。"
+                    "最も情報価値が高いと思う相手を選んでください。",
+                )
+            state.divination = resolve_divination(state.roles, seer, target)
+            self.log.write("[夜] 占い師が占いを実行しました（対象は非公開）")
+            self._save()
 
-        state.divination = resolve_divination(state.roles, seer, target)
-        self.log.write("[夜] 占い師が占いを実行しました（対象は非公開）")
-        private = (
-            state.divination.describe() if seer == state.human else None
-        )
+        private = state.divination.describe() if seer == state.human else None
         yield ev.NightResolved(
             "[夜] 占い師が 1 人を占いました（対象と結果は本人のみが知っています）",
             private,
@@ -325,6 +420,7 @@ class Engine:
 
         self._record(round_no, speaker, text)
         self.log.write(f"  [決定] {speaker}: {decision.describe()}")
+        self._save()
         yield ev.Speech(
             speaker=speaker,
             text=text,
@@ -358,6 +454,7 @@ class Engine:
             state.questions.append((target, question, answer))
             self.log.write(f"[質問] {human} → {target}: {question}")
             self.log.write(f"{target}: {answer}")
+            self._save()
             yield ev.Answer(responder=target, question=question, text=answer)
 
     # ------------------------------------------------------------ 投票
@@ -368,7 +465,11 @@ class Engine:
         voters: Iterable[PlayerId],
         restrict: list[PlayerId] | None,
     ) -> EventStream:
-        voters = list(voters)
+        # 既に投じられた票は保持し、まだの人にだけ聞く。再開時に
+        # 同じ人へ二度聞かないための要。
+        voters = [p for p in voters if p not in ballots]
+        if not voters:
+            return
         human = state.human
 
         note = (
@@ -388,6 +489,7 @@ class Engine:
             choice = choice if choice in options else options[0]
             ballots[human] = choice
             self.log.write(f"{human}: (vote) {choice}")
+            self._save()
             yield ev.VoteCast(voter=human, choice=choice)
 
         npcs = [p for p in voters if p != human]
@@ -401,6 +503,9 @@ class Engine:
         for player, choice in self.client.map_parallel(tasks):
             ballots[player] = choice
             self.log.write(f"{player}: (vote) {choice}")
+            # 1 票ごとに保存する。まとめて最後に書くと、途中で落ちたときに
+            # 生成済みの票がすべて失われて聞き直しになる。
+            self._save()
             yield ev.VoteCast(voter=player, choice=choice)
 
     def _vote_options(
