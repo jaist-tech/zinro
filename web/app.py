@@ -58,7 +58,8 @@ def _paint(session: Session | None, status: str | None = None):
             "**待機中**",
             "",
             gr.update(visible=False),
-            gr.update(visible=False, choices=[], value=None),
+            gr.update(visible=False),
+            gr.update(choices=[], value=None),
             status or IDLE_STATUS,
         )
 
@@ -70,9 +71,12 @@ def _paint(session: Session | None, status: str | None = None):
         view.role_card,
         f"**{view.phase}**",
         view.result,
+        # 行の可視性と Radio の選択肢は別のコンポーネントなので、
+        # 別々の update に分ける。Row に choices を渡すと
+        # ``Row.__init__() got an unexpected keyword argument 'choices'`` になる。
         gr.update(visible=session.awaiting_text),
+        gr.update(visible=choices is not None),
         gr.update(
-            visible=choices is not None,
             choices=choices or [],
             value=(choices[0] if choices else None),
         ),
@@ -223,6 +227,7 @@ def build() -> gr.Blocks:
             result,
             text_row,
             choice_row,
+            choices,
             status,
         ]
 
@@ -241,6 +246,11 @@ def build() -> gr.Blocks:
         ).then(lambda: "", outputs=[textbox])
         choose_btn.click(submit_choice, inputs=[choices, session], outputs=outputs)
 
+    # ``_paint`` の戻り値が、この順番のコンポーネントに正しく対応しているかを
+    # テストから検査できるようにする。順番がずれると Gradio は
+    # ``Row.__init__() got an unexpected keyword argument 'choices'`` のような
+    # 実行時エラーになり、ブラウザを開くまで気づけない。
+    demo.zinro_outputs = outputs
     return demo
 
 
