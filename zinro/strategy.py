@@ -1,20 +1,22 @@
 """``combos_4`` 戦略コーパスの読み込み。
 
-旧実装の問題:
+コーパスは 2 層になっている。
 
-* ディレクトリ名を ``"_".join(sorted(役職名))`` で組んでいたが、日本語の
-  コードポイント順は ``人狼_占い_村人_狩人`` になり、ディスク上の
-  ``人狼_占い_狩人_村人`` と一致しない。毎回 ``os.listdir`` の全走査
-  fallback に救われていた。
-* 村長（USER 相当）の戦略ファイルは 35 組み合わせ中 1 つにしか存在せず、
-  ``--auto`` では村長 NPC の戦略が丸ごと空だった（実測 0 文字）。
-* コーパス側に、エンジンが出力しない ``<ctx:secret>`` への言及（24 ファイル）、
-  エンジンが回さない Round 3/4 への言及（23 ファイル）、コードが 250 文字で
-  切っているのに「150文字未満禁止」と書いた記述（149 ファイル）が残っていた。
+* ``_base_guides/<役職>.md`` — その役職の、**組み合わせに依存しない**立ち回り
+* ``combos_4/<組合せ>/<役職>.md`` — **この組み合わせ固有**の戦術
 
-二段構成に移行したので、コーパスの役割は「唯一の真相」から
-「話術と状況判断のヒント」に変わる。決定に効く部分（``tactics``）と
-語り口に効く部分（``voice``）を分けて渡す。
+読み込みはこの 2 つを連結するだけで、本文には手を加えない。
+
+以前はすべてを組み合わせ側の 141 ファイルに書き、共通部分（一人称の規約、
+HTML タグ禁止、文字数、``<ctx:secret>`` への言及）を読み込み時に正規表現で
+削っていた。重複はデータ側にあるのに読み出し側で誤魔化す形で、しかも
+その正規表現が本文を誤って削る危険が常にあった。いまは重複そのものを
+コーパスから外してある。書式や一貫性の規約はコードが強制する
+（``guard`` と ``decision``）ので、どの ``.md`` にも書かない。
+
+旧実装はディレクトリ名を ``"_".join(sorted(役職名))`` で組んでいたが、
+日本語のコードポイント順はディスク上の並びと一致しないため、毎回
+``os.listdir`` の全走査 fallback に救われていた。いまは起動時に索引を作る。
 """
 
 from __future__ import annotations
@@ -29,91 +31,12 @@ COMBOS_DIRNAME = "combos_4"
 BASE_GUIDES_DIRNAME = "_base_guides"
 
 #: リポジトリのルート。カレントディレクトリに依存せずコーパスを見つけるための既定値。
-#: 旧実装は ``os.path.join("combos_4", ...)`` と相対パス固定だったため、
-#: 別のディレクトリから起動すると戦略が黙って空になっていた。
 DEFAULT_ROOT = Path(__file__).resolve().parents[1]
 
-#: 見出しごと落とす節。コードで担保するようになった規約や、
-#: エンジンが出力しないタグへの言及。
-_DROP_SECTIONS = re.compile(r"一人称|自己客観視|秘密情報を確認|ctx:secret")
-
-#: 行単位で落とす記述。書式・文字数の規約はコード側で強制する。
-_DROP_LINES = (
-    re.compile(r"ctx:secret"),
-    re.compile(r"HTML\s*タグ"),
-    re.compile(r"\d+\s*文字(未満|以上|程度)"),
-    re.compile(r"一人称|客観視|「[A-D]さん」など自分の名前"),
-    re.compile(r"箇条書き"),
-    re.compile(r"Round\s*[3-9]"),
-    re.compile(r"^\s*#{1,6}\s*$"),
-)
-
 _CODE_BLOCK = re.compile(r"```(.*?)```", re.S)
-_HEADING = re.compile(r"^(#{1,6})\s*(.+?)\s*$")
 
 
-class StrategyIndex:
-    """役職集合 -> 組み合わせディレクトリ の索引。
-
-    起動時に 1 回だけ構築する。旧実装のような呼び出しごとの全走査をしない。
-    """
-
-    def __init__(self, root: Path | str | None = None) -> None:
-        self.root = Path(root) if root is not None else DEFAULT_ROOT
-        self.combos_dir = self.root / COMBOS_DIRNAME
-        self._index: dict[frozenset[str], Path] = {}
-        self._base_dirs: list[Path] = []
-        self._build()
-
-    def _build(self) -> None:
-        if not self.combos_dir.is_dir():
-            return
-        for entry in sorted(self.combos_dir.iterdir()):
-            if not entry.is_dir():
-                continue
-            if entry.name == BASE_GUIDES_DIRNAME:
-                self._base_dirs.append(entry)
-                continue
-            self._index[frozenset(entry.name.split("_"))] = entry
-        root_base = self.root / BASE_GUIDES_DIRNAME
-        if root_base.is_dir():
-            self._base_dirs.append(root_base)
-
-    def __len__(self) -> int:
-        return len(self._index)
-
-    @property
-    def combos(self) -> list[str]:
-        return sorted(path.name for path in self._index.values())
-
-    def combo_dir(self, roles: tuple[Role, ...]) -> Path | None:
-        return self._index.get(frozenset(role.jp for role in roles))
-
-    def guide_path(self, roles: tuple[Role, ...], role: Role) -> Path | None:
-        """役職ガイドの実体を返す。組み合わせ固有 → 共通ガイド の順に探す。"""
-        combo = self.combo_dir(roles)
-        if combo is not None:
-            candidate = combo / f"{role.jp}.md"
-            if candidate.is_file():
-                return candidate
-        for base in self._base_dirs:
-            for name in (f"{role.jp}.md", f"{role.jp}_improved.md"):
-                candidate = base / name
-                if candidate.is_file():
-                    return candidate
-        return None
-
-    def raw_guide(self, roles: tuple[Role, ...], role: Role) -> str:
-        path = self.guide_path(roles, role)
-        if path is None:
-            return ""
-        return _read(path)
-
-    def guide(self, roles: tuple[Role, ...], role: Role) -> Guide:
-        return parse_guide(self.raw_guide(roles, role))
-
-
-@lru_cache(maxsize=256)
+@lru_cache(maxsize=512)
 def _read(path: Path) -> str:
     try:
         return path.read_text(encoding="utf-8").strip()
@@ -121,32 +44,58 @@ def _read(path: Path) -> str:
         return ""
 
 
+def split_examples(raw: str) -> tuple[str, list[str]]:
+    """本文と、``` で囲まれた発言例を分ける。
+
+    発言例は台詞フェーズの口調参考として使う。旧実装は
+    ``RAG_STRIP_EXAMPLES`` で捨てていたが、決定が済んでいて言い換える
+    だけの工程では、これが最も有用な材料になる。
+    """
+    if not raw:
+        return "", []
+    examples = [m.group(1).strip() for m in _CODE_BLOCK.finditer(raw)]
+    body = re.sub(r"\n{3,}", "\n\n", _CODE_BLOCK.sub("", raw)).strip()
+    return body, examples
+
+
 class Guide:
-    """1 役職ガイドを「戦術」と「語り口」に分けて保持する。"""
+    """1 役職ぶんの指針。役職共通の層と組み合わせ固有の層を持つ。"""
 
-    __slots__ = ("tactics", "examples")
+    __slots__ = ("base", "combo", "examples")
 
-    def __init__(self, tactics: str, examples: list[str]) -> None:
-        self.tactics = tactics
+    def __init__(self, base: str, combo: str, examples: list[str]) -> None:
+        self.base = base
+        self.combo = combo
         self.examples = examples
 
     def __bool__(self) -> bool:
-        return bool(self.tactics or self.examples)
+        return bool(self.base or self.combo or self.examples)
+
+    @property
+    def tactics(self) -> str:
+        parts = []
+        if self.combo:
+            parts.append(self.combo)
+        if self.base:
+            parts.append(self.base)
+        return "\n\n".join(parts)
 
     def tactics_brief(self, max_chars: int = 1800) -> str:
-        """決定フェーズ用。全文を毎回入れるとプロンプトが膨らむので頭を切る。"""
-        if len(self.tactics) <= max_chars:
-            return self.tactics
-        window = self.tactics[:max_chars]
-        cut = window.rfind("\n")
-        return window[:cut] if cut > 200 else window
+        """決定フェーズ用。予算を超える場合は**共通の層から**削る。
+
+        組み合わせ固有の記述のほうが局面に直結するので、こちらを優先して残す。
+        """
+        combo = self.combo
+        if len(combo) >= max_chars:
+            return _clip(combo, max_chars)
+        if not self.base:
+            return combo
+        room = max_chars - len(combo) - 2
+        base = _clip(self.base, room) if room > 200 else ""
+        return "\n\n".join(p for p in (combo, base) if p)
 
     def voice_hint(self, limit: int = 2, max_chars: int = 600) -> str:
-        """台詞フェーズ用。口調の参考として発言例を渡す。
-
-        旧実装は ``RAG_STRIP_EXAMPLES`` で発言例を落としていたが、
-        「決定は済んでいて言い換えるだけ」の工程では発言例が最も有用な材料になる。
-        """
+        """台詞フェーズ用。口調の参考として発言例を渡す。"""
         picked: list[str] = []
         budget = max_chars
         for example in self.examples[:limit]:
@@ -158,32 +107,61 @@ class Guide:
         return "\n".join(picked)
 
 
-def parse_guide(raw: str) -> Guide:
-    """Markdown ガイドから陳腐化した規約を落とし、発言例を切り出す。"""
-    if not raw:
-        return Guide("", [])
+def _clip(text: str, max_chars: int) -> str:
+    if len(text) <= max_chars:
+        return text
+    window = text[:max_chars]
+    cut = window.rfind("\n")
+    return window[:cut] if cut > 200 else window
 
-    examples = [m.group(1).strip() for m in _CODE_BLOCK.finditer(raw)]
-    body = _CODE_BLOCK.sub("", raw)
 
-    kept: list[str] = []
-    skip_depth: int | None = None
-    for line in body.splitlines():
-        heading = _HEADING.match(line)
-        if heading:
-            depth = len(heading.group(1))
-            title = heading.group(2)
-            if skip_depth is not None and depth <= skip_depth:
-                skip_depth = None
-            if skip_depth is None and _DROP_SECTIONS.search(title):
-                skip_depth = depth
-                continue
-        if skip_depth is not None:
-            continue
-        if any(pattern.search(line) for pattern in _DROP_LINES):
-            continue
-        kept.append(line)
+class StrategyIndex:
+    """役職集合 -> 組み合わせディレクトリ の索引。起動時に 1 回だけ作る。"""
 
-    text = "\n".join(kept)
-    text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    return Guide(text, examples)
+    def __init__(self, root: Path | str | None = None) -> None:
+        self.root = Path(root) if root is not None else DEFAULT_ROOT
+        self.combos_dir = self.root / COMBOS_DIRNAME
+        self.base_dir = self.root / BASE_GUIDES_DIRNAME
+        self._index: dict[frozenset[str], Path] = {}
+        self._build()
+
+    def _build(self) -> None:
+        if not self.combos_dir.is_dir():
+            return
+        for entry in sorted(self.combos_dir.iterdir()):
+            if entry.is_dir():
+                self._index[frozenset(entry.name.split("_"))] = entry
+
+    def __len__(self) -> int:
+        return len(self._index)
+
+    @property
+    def combos(self) -> list[str]:
+        return sorted(path.name for path in self._index.values())
+
+    def combo_dir(self, roles: tuple[Role, ...]) -> Path | None:
+        return self._index.get(frozenset(role.jp for role in roles))
+
+    def base_path(self, role: Role) -> Path | None:
+        path = self.base_dir / f"{role.jp}.md"
+        return path if path.is_file() else None
+
+    def combo_path(self, roles: tuple[Role, ...], role: Role) -> Path | None:
+        combo = self.combo_dir(roles)
+        if combo is None:
+            return None
+        path = combo / f"{role.jp}.md"
+        return path if path.is_file() else None
+
+    def guide(self, roles: tuple[Role, ...], role: Role) -> Guide:
+        """役職共通の層と組み合わせ固有の層を読んで束ねる。"""
+        base_path = self.base_path(role)
+        combo_path = self.combo_path(roles, role)
+        base, base_examples = split_examples(
+            _read(base_path) if base_path else ""
+        )
+        combo, combo_examples = split_examples(
+            _read(combo_path) if combo_path else ""
+        )
+        # 組み合わせ固有の発言例を先に使う。
+        return Guide(base, combo, combo_examples + base_examples)
