@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any, Iterator
 
 from . import events as ev
+from . import store
 from .config import Settings
 from .engine import Engine
 from .roles import Role
@@ -42,6 +43,8 @@ class View:
         self.phase: str = "待機中"
         self.finished: bool = False
         self.result: str = ""
+        self.game_id: str = ""
+        self.resumed_from: str = ""
         self._live_speaker: PlayerId | None = None
 
     # ---------------- 内部 ----------------
@@ -114,6 +117,9 @@ class View:
                 if event.decision:
                     self._log(f"[決定] {event.speaker}: {event.decision}")
             case ev.Answer():
+                if event.replayed:
+                    # 再開時は、質問そのものも流し直さないと会話が片側だけになる。
+                    self._bubble("USER", event.question)
                 self._bubble(event.responder, event.text)
             case ev.VoteCast():
                 self._log(f"{event.voter} の投票: {event.choice}")
@@ -154,6 +160,14 @@ class View:
                 )
                 self._log(f"【決着】{event.outcome.label}")
                 self._log(f"種明かし: {reveal}")
+            case ev.Resumed():
+                self.resumed_from = event.game_id
+                self._log(
+                    f"前回の対局を再開しました（{event.game_id} / "
+                    f"発言 {event.said} 件まで復元）"
+                )
+            case ev.Saved():
+                self.game_id = event.game_id
             case ev.Note():
                 self._log(event.text)
             case ev.Prompt():
@@ -182,9 +196,10 @@ class Session:
         settings: Settings,
         index: StrategyIndex | None = None,
         root: str | None = None,
+        resume: store.SavedGame | None = None,
     ) -> None:
         self.settings = settings
-        self.engine = Engine(settings, index=index, root=root)
+        self.engine = Engine(settings, index=index, root=root, resume=resume)
         self.view = View()
         self._generator = self.engine.run()
         self._to_send: Any = None

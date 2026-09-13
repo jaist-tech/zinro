@@ -30,6 +30,11 @@ from web.app import _paint  # noqa: E402
 
 
 @pytest.fixture(scope="module")
+def index_fixture():
+    return StrategyIndex(ROOT)
+
+
+@pytest.fixture(scope="module")
 def outputs():
     from web.app import build
 
@@ -225,3 +230,96 @@ def test_the_terminator_does_not_become_a_bubble(session):
         for _ in session.reply(answer):
             pass
     assert not [m for m in session.view.messages if m["content"].strip().endswith("done")]
+
+
+# ---------------------------------------------------------------- 履歴タブ
+def test_history_outputs_match_their_components(tmp_path, monkeypatch):
+    """一覧・対応表・詳細・続行ボタン・選択 ID の 5 つが揃っているか。"""
+    import web.app as app
+
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    rows, ids, detail, button, selected = app.load_history()
+    components = app.build().zinro_history_outputs
+    assert len(components) == 5
+    assert isinstance(rows, list) and isinstance(ids, list)
+    assert isinstance(detail, str)
+    assert isinstance(button, dict) and button.get("__type__") == "update"
+    assert "interactive" in button
+    assert selected == ""
+
+
+def test_history_lists_saved_games(tmp_path, monkeypatch, index_fixture):
+    import web.app as app
+    from tests.test_store import make_settings, run_partial
+    from zinro.engine import Engine
+
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    settings = make_settings(tmp_path / "log")
+    engine = Engine(
+        settings, client=ScriptedClient(), index=index_fixture, root=str(ROOT)
+    )
+    run_partial(engine, 3)
+
+    rows, ids, _, _, _ = app.load_history()
+    assert len(rows) == 1 and len(ids) == 1
+    assert "進行中" in rows[0][-1]
+
+
+def test_selecting_an_unfinished_game_enables_resume(
+    tmp_path, monkeypatch, index_fixture
+):
+    import web.app as app
+    from tests.test_store import make_settings, run_partial
+    from zinro.engine import Engine
+
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    settings = make_settings(tmp_path / "log")
+    engine = Engine(
+        settings, client=ScriptedClient(), index=index_fixture, root=str(ROOT)
+    )
+    run_partial(engine, 3)
+    _, ids, _, _, _ = app.load_history()
+
+    class Selected:
+        index = [0, 0]
+
+    detail, button, ident = app.select_history(ids, Selected())
+    assert button["interactive"] is True
+    assert ident == ids[0]
+    assert "この対局はまだ進行中です" in detail
+
+
+def test_selecting_a_finished_game_keeps_resume_disabled(
+    tmp_path, monkeypatch, index_fixture
+):
+    import web.app as app
+    from tests.test_store import make_settings
+    from zinro.engine import Engine
+
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+    settings = make_settings(tmp_path / "log")
+    engine = Engine(
+        settings, client=ScriptedClient(), index=index_fixture, root=str(ROOT)
+    )
+    list(engine.run())
+    _, ids, _, _, _ = app.load_history()
+
+    class Selected:
+        index = [0, 0]
+
+    detail, button, _ = app.select_history(ids, Selected())
+    assert button["interactive"] is False
+    assert "勝者" in detail
+
+
+def test_selecting_nothing_is_harmless(tmp_path, monkeypatch):
+    import web.app as app
+
+    monkeypatch.setattr(app, "ROOT", tmp_path)
+
+    class Selected:
+        index = [5, 0]
+
+    detail, button, ident = app.select_history([], Selected())
+    assert button["interactive"] is False
+    assert ident == ""

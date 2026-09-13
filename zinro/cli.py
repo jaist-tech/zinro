@@ -11,6 +11,7 @@ import sys
 from pathlib import Path
 
 from . import events as ev
+from . import store
 from .config import DEFAULT_HOST, DEFAULT_MODEL, Settings
 from .engine import Engine, drive
 from .llm import OllamaError
@@ -49,6 +50,13 @@ def build_parser() -> argparse.ArgumentParser:
         help="USER に開示する役職をカンマ区切りで指定（例: 人狼,占い）",
     )
     parser.add_argument("--log-dir", default="log", help="ログ出力先")
+
+    saved = parser.add_argument_group("保存された対局")
+    saved.add_argument(
+        "--history", action="store_true", help="保存された対局を一覧表示して終了"
+    )
+    saved.add_argument("--show", metavar="ID", help="対局の全文を表示して終了")
+    saved.add_argument("--resume", metavar="ID", help="未完了の対局を続きから再開")
     return parser
 
 
@@ -82,6 +90,37 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         disclose=disclose,
         log_dir=Path(args.log_dir),
     )
+
+
+def show_history(log_dir: Path) -> int:
+    summaries = store.list_games(log_dir)
+    if not summaries:
+        print("保存された対局はありません。")
+        return 0
+    print(f"{'ID':<22} {'日時':<17} {'場の役職':<18} {'状態':<22} 結果")
+    print("-" * 110)
+    for s in summaries:
+        stamp = s.started_at.replace("T", " ")[:16] if s.started_at else "?"
+        roles = "".join(s.roles_in_play)
+        print(
+            f"{s.id:<22} {stamp:<17} {roles:<18} "
+            f"{s.progress_label:<22} {s.outcome_label or '—'}"
+        )
+    resumable = [s.id for s in summaries if s.resumable]
+    if resumable:
+        print(f"\n続きから遊べる対局: {', '.join(resumable)}")
+        print(f"  例) python run.py --resume {resumable[0]}")
+    return 0
+
+
+def show_game(log_dir: Path, ident: str) -> int:
+    try:
+        payload = store.load(log_dir, ident)
+    except (FileNotFoundError, store.IncompatibleSave) as exc:
+        print(f"エラー: {exc}", file=sys.stderr)
+        return 2
+    print(store.describe(payload))
+    return 0
 
 
 def _ask(prompt: ev.Prompt) -> str:
@@ -129,13 +168,20 @@ def render(event: ev.Event) -> None:
         case ev.SpeechStart():
             print(f"[{event.speaker} が考えています...]")
         case ev.Speech():
-            print(f"{event.speaker}: {event.text}")
+            marker = "  (既出) " if event.replayed else ""
+            print(f"{marker}{event.speaker}: {event.text}")
             if event.decision:
                 print(f"    ↳ {event.decision}")
         case ev.Answer():
             print(f"{event.responder}: {event.text}")
         case ev.Prompt():
             print(f"\n{event.message}")
+        case ev.Resumed():
+            print(
+                f"\n[再開] {event.game_id} / 発言 {event.said} 件まで復元しました。"
+            )
+        case ev.Saved():
+            pass
         case ev.Note():
             print(f"  {event.text}")
         case ev.VoteCast():
@@ -175,13 +221,34 @@ def render(event: ev.Event) -> None:
             )
             if event.log_path:
                 print(f"ログ: {event.log_path}")
+                print(
+                    "この対局を後から見るには: "
+                    f"python run.py --show {Path(event.log_path).parent.name}/"
+                    f"{Path(event.log_path).stem}"
+                )
             print(BAR)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    log_dir = Path(args.log_dir)
+
+    if args.history:
+        return show_history(log_dir)
+    if args.show:
+        return show_game(log_dir, args.show)
+
     settings = settings_from_args(args)
-    engine = Engine(settings)
+    resume = None
+    if args.resume:
+        try:
+            resume = store.open_game(log_dir, args.resume)
+        except (FileNotFoundError, store.IncompatibleSave) as exc:
+            print(f"エラー: {exc}", file=sys.stderr)
+            return 2
+        print(f"対局 {resume.id} を再開します。\n")
+
+    engine = Engine(settings, resume=resume)
     try:
         for event in drive(engine, _ask):
             render(event)

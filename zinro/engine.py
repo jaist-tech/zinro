@@ -200,6 +200,7 @@ class Engine:
             )
         if not resumed:
             self._save()
+        yield ev.Saved(game_id=self.game_id)
         return resumed
 
     def _replay(self, state: GameState) -> EventStream:

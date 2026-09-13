@@ -24,6 +24,7 @@ from pathlib import Path
 import gradio as gr
 
 from zinro import events as ev
+from zinro import store
 from zinro.config import DEFAULT_HOST, DEFAULT_MODEL, Settings
 from zinro.llm import OllamaClient, OllamaError
 from zinro.roles import Role
@@ -100,6 +101,55 @@ def _pump(session: Session, stream):
     yield _paint(session)
 
 
+# ---------------------------------------------------------------- 履歴
+HISTORY_HEADERS = ["日時", "場の役職", "あなた", "結果", "状態"]
+NO_SELECTION = "左の一覧から対局を選んでください。"
+
+
+def _rows(summaries: list[store.GameSummary]) -> list[list[str]]:
+    rows = []
+    for s in summaries:
+        stamp = s.started_at.replace("T", " ")[5:16] if s.started_at else "?"
+        rows.append(
+            [
+                stamp,
+                "".join(s.roles_in_play),
+                s.human_role or "—",
+                s.outcome_label or "—",
+                s.progress_label,
+            ]
+        )
+    return rows
+
+
+def load_history():
+    """一覧を読み直す。一覧・対応表・詳細・続行ボタンを返す。"""
+    summaries = store.list_games(ROOT / "log")
+    return (
+        _rows(summaries),
+        [s.id for s in summaries],
+        NO_SELECTION,
+        gr.update(interactive=False),
+        "",
+    )
+
+
+def select_history(ids, evt: gr.SelectData):
+    """行を選んだら全文を出し、未完了なら続行ボタンを有効にする。"""
+    row = evt.index[0] if isinstance(evt.index, (list, tuple)) else evt.index
+    if not ids or row is None or row >= len(ids):
+        return NO_SELECTION, gr.update(interactive=False), ""
+    ident = ids[row]
+    try:
+        payload = store.load(ROOT / "log", ident)
+    except (FileNotFoundError, store.IncompatibleSave) as exc:
+        return f"⛔ {exc}", gr.update(interactive=False), ""
+    resumable = payload.get("status") == store.STATUS_IN_PROGRESS and (
+        "human" in payload
+    )
+    return store.describe(payload), gr.update(interactive=resumable), ident
+
+
 # ---------------------------------------------------------------- ハンドラ
 def start_game(model, host, rounds, seed_text, disclose_names, state):
     if state is not None and not state.done:
@@ -130,6 +180,33 @@ def start_game(model, host, rounds, seed_text, disclose_names, state):
     session = Session(settings, index=INDEX, root=str(ROOT))
     for painted in _pump(session, session.pump()):
         yield session, *painted
+
+
+def resume_game(ident, model, host, state):
+    """履歴で選んだ未完了の対局を続きから始める。"""
+    if not ident:
+        yield state, *_paint(state, status="続ける対局が選ばれていません。"), gr.update()
+        return
+    if state is not None and not state.done:
+        state.cancel()
+    try:
+        saved = store.open_game(ROOT / "log", ident)
+    except (FileNotFoundError, store.IncompatibleSave) as exc:
+        yield None, *_paint(None, status=f"⛔ {exc}"), gr.update()
+        return
+
+    cfg = saved.payload.get("settings") or {}
+    settings = Settings(
+        model=model or cfg.get("model") or DEFAULT_MODEL,
+        host=host or DEFAULT_HOST,
+        say_rounds=cfg.get("say_rounds", 2),
+        seed=cfg.get("seed"),
+        auto=False,
+        log_dir=ROOT / "log",
+    )
+    session = Session(settings, index=INDEX, root=str(ROOT), resume=saved)
+    for painted in _pump(session, session.pump()):
+        yield session, *painted, gr.Tabs(selected="play")
 
 
 def submit_text(text, state):
@@ -165,57 +242,86 @@ def build() -> gr.Blocks:
     models = discover_models()
     with gr.Blocks(title="LLM 駆動ワンナイト人狼") as demo:
         session = gr.State(None)
+        history_ids = gr.State([])
+        selected_id = gr.State("")
 
         gr.Markdown("# 🐺 LLM 駆動ワンナイト人狼")
 
-        with gr.Accordion("対局設定", open=True):
-            with gr.Row():
-                model = gr.Dropdown(
-                    models,
-                    value=models[0],
-                    label="モデル",
-                    allow_custom_value=True,
-                    scale=3,
-                )
-                host = gr.Textbox(DEFAULT_HOST, label="Ollama ホスト", scale=2)
-                rounds = gr.Slider(1, 4, value=2, step=1, label="発言の周回数", scale=2)
-                seed = gr.Textbox(
-                    "", label="シード（任意・再現用）", placeholder="42", scale=1
-                )
-            disclose = gr.CheckboxGroup(
-                [role.jp for role in Role if role is not Role.MAYOR],
-                label="難易度: あなたに開示する役職（何も選ばなければ通常難易度）",
-            )
-            with gr.Row():
-                start_btn = gr.Button("▶ ゲーム開始", variant="primary", scale=2)
-                stop_btn = gr.Button("⏹ 終了", scale=1)
-
-        with gr.Row():
-            with gr.Column(scale=3):
-                phase = gr.Markdown("**待機中**", elem_id="phase")
-                chat = gr.Chatbot(label="議論", height=520, show_label=False)
-                status = gr.Markdown(IDLE_STATUS)
-                with gr.Row(visible=False) as text_row:
-                    textbox = gr.Textbox(
-                        show_label=False,
-                        placeholder="発言・質問を入力して Enter",
-                        scale=5,
-                        autofocus=True,
+        with gr.Tabs() as tabs:
+            # ---------------------------------------------- 対局
+            with gr.Tab("対局", id="play"):
+                with gr.Accordion("対局設定", open=True):
+                    with gr.Row():
+                        model = gr.Dropdown(
+                            models,
+                            value=models[0],
+                            label="モデル",
+                            allow_custom_value=True,
+                            scale=3,
+                        )
+                        host = gr.Textbox(DEFAULT_HOST, label="Ollama ホスト", scale=2)
+                        rounds = gr.Slider(
+                            1, 4, value=2, step=1, label="発言の周回数", scale=2
+                        )
+                        seed = gr.Textbox(
+                            "", label="シード（任意・再現用）", placeholder="42", scale=1
+                        )
+                    disclose = gr.CheckboxGroup(
+                        [role.jp for role in Role if role is not Role.MAYOR],
+                        label="難易度: あなたに開示する役職（何も選ばなければ通常難易度）",
                     )
-                    send_btn = gr.Button("送信", variant="primary", scale=1)
-                with gr.Row(visible=False) as choice_row:
-                    choices = gr.Radio([], show_label=False, scale=4)
-                    choose_btn = gr.Button("決定", variant="primary", scale=1)
-            with gr.Column(scale=2):
-                rolecard = gr.Markdown("")
-                result = gr.Markdown("")
-                syslog = gr.Textbox(
-                    label="システムログ",
-                    lines=22,
-                    max_lines=22,
-                    interactive=False,
-                    elem_id="syslog",
+                    with gr.Row():
+                        start_btn = gr.Button("▶ ゲーム開始", variant="primary", scale=2)
+                        stop_btn = gr.Button("⏹ 終了", scale=1)
+
+                with gr.Row():
+                    with gr.Column(scale=3):
+                        phase = gr.Markdown("**待機中**", elem_id="phase")
+                        chat = gr.Chatbot(label="議論", height=520, show_label=False)
+                        status = gr.Markdown(IDLE_STATUS)
+                        with gr.Row(visible=False) as text_row:
+                            textbox = gr.Textbox(
+                                show_label=False,
+                                placeholder="発言・質問を入力して Enter",
+                                scale=5,
+                                autofocus=True,
+                            )
+                            send_btn = gr.Button("送信", variant="primary", scale=1)
+                        with gr.Row(visible=False) as choice_row:
+                            choices = gr.Radio([], show_label=False, scale=4)
+                            choose_btn = gr.Button("決定", variant="primary", scale=1)
+                    with gr.Column(scale=2):
+                        rolecard = gr.Markdown("")
+                        result = gr.Markdown("")
+                        syslog = gr.Textbox(
+                            label="システムログ",
+                            lines=22,
+                            max_lines=22,
+                            interactive=False,
+                            elem_id="syslog",
+                        )
+
+            # ---------------------------------------------- 履歴
+            with gr.Tab("履歴", id="history") as history_tab:
+                gr.Markdown(
+                    "過去の対局を振り返れます。**進行中**の対局は選んで続きから遊べます。"
                 )
+                with gr.Row():
+                    with gr.Column(scale=2):
+                        refresh_btn = gr.Button("🔄 更新")
+                        table = gr.Dataframe(
+                            headers=HISTORY_HEADERS,
+                            datatype=["str"] * len(HISTORY_HEADERS),
+                            interactive=False,
+                            wrap=True,
+                        )
+                        resume_btn = gr.Button(
+                            "▶ この対局を続ける",
+                            variant="primary",
+                            interactive=False,
+                        )
+                    with gr.Column(scale=3):
+                        detail = gr.Markdown(NO_SELECTION)
 
         # ``_paint`` の戻り値の順番に対応させる。
         outputs = [
@@ -230,6 +336,7 @@ def build() -> gr.Blocks:
             choices,
             status,
         ]
+        history_outputs = [table, history_ids, detail, resume_btn, selected_id]
 
         start_btn.click(
             start_game,
@@ -246,11 +353,27 @@ def build() -> gr.Blocks:
         ).then(lambda: "", outputs=[textbox])
         choose_btn.click(submit_choice, inputs=[choices, session], outputs=outputs)
 
+        # 履歴タブを開くたびに読み直す。対局を終えた直後でも最新が出る。
+        demo.load(load_history, outputs=history_outputs)
+        history_tab.select(load_history, outputs=history_outputs)
+        refresh_btn.click(load_history, outputs=history_outputs)
+        table.select(
+            select_history,
+            inputs=[history_ids],
+            outputs=[detail, resume_btn, selected_id],
+        )
+        resume_btn.click(
+            resume_game,
+            inputs=[selected_id, model, host, session],
+            outputs=[*outputs, tabs],
+        )
+
     # ``_paint`` の戻り値が、この順番のコンポーネントに正しく対応しているかを
     # テストから検査できるようにする。順番がずれると Gradio は
     # ``Row.__init__() got an unexpected keyword argument 'choices'`` のような
     # 実行時エラーになり、ブラウザを開くまで気づけない。
     demo.zinro_outputs = outputs
+    demo.zinro_history_outputs = history_outputs
     return demo
 
 
