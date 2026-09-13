@@ -258,6 +258,18 @@ class Session:
         return bool(self.pending and self.pending.free_text)
 
     @property
+    def question_targets(self) -> list[str] | None:
+        """質問フェーズなら、質問できる相手の一覧。
+
+        この ``Prompt`` は以前から ``options`` を持っていたが、
+        ``awaiting_choice`` が ``not free_text`` を条件にしていたため
+        UI に届かず、利用者は「A: 質問」と手で打つしかなかった。
+        """
+        if self.pending and self.pending.kind == "question":
+            return list(self.pending.options or [])
+        return None
+
+    @property
     def prompt_message(self) -> str:
         if self.done:
             return "対局は終了しました。"

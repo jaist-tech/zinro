@@ -176,6 +176,11 @@ def render(event: ev.Event) -> None:
             print(f"{event.responder}: {event.text}")
         case ev.Prompt():
             print(f"\n{event.message}")
+            if event.kind == "question" and event.options:
+                print(
+                    f"  形式: <相手>: <質問>（相手は {', '.join(event.options)}）"
+                    "／終了は done"
+                )
         case ev.Resumed():
             print(
                 f"\n[再開] {event.game_id} / 発言 {event.said} 件まで復元しました。"

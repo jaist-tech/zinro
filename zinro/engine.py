@@ -435,8 +435,8 @@ class Engine:
             raw = yield ev.Prompt(
                 kind="question",
                 message=(
-                    "質問したいNPCを選んで質問してください（例: A: あなたの役職は？）。"
-                    "終了する場合は空欄のまま送信、または done と入力してください。"
+                    "NPC に個別に質問できます。"
+                    "何も入力せずに送信すると質問フェーズを終えます。"
                 ),
                 options=list(state.npcs()),
                 free_text=True,

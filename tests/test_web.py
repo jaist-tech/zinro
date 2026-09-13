@@ -323,3 +323,120 @@ def test_selecting_nothing_is_harmless(tmp_path, monkeypatch):
     detail, button, ident = app.select_history([], Selected())
     assert button["interactive"] is False
     assert ident == ""
+
+
+# ---------------------------------------------------------------- 質問フェーズの UI
+def test_the_question_phase_offers_a_target_dropdown(outputs, session):
+    """以前は Prompt が options を持っていたのに UI に出ず、
+
+    利用者が「A: 質問」と手で打つしかなかった。
+    """
+    import gradio as gr
+
+    for _ in session.pump():
+        pass
+    while not session.done and session.pending is not None:
+        if session.pending.kind == "question":
+            targets = session.question_targets
+            assert targets, "質問の相手候補が空"
+            assert set(targets) <= set(session.engine.state.players)
+            assert session.engine.state.human not in targets
+
+            painted = _paint(session)
+            dropdowns = [
+                value
+                for component, value in zip(outputs[1:], painted)
+                if isinstance(component, gr.Dropdown) and isinstance(value, dict)
+            ]
+            assert any(
+                value.get("visible") and value.get("choices") == targets
+                for value in dropdowns
+            ), "相手選択のドロップダウンが出ていない"
+            return
+        prompt = session.pending
+        answer = (
+            "私は村人です。"
+            if prompt.kind == "speech"
+            else prompt.options[0]
+        )
+        for _ in session.reply(answer):
+            pass
+    pytest.fail("質問フェーズに到達しなかった")
+
+
+def test_the_dropdown_is_hidden_outside_the_question_phase(outputs, session):
+    import gradio as gr
+
+    for _ in session.pump():
+        pass
+    assert session.pending is not None
+    if session.pending.kind == "question":
+        pytest.skip("最初の入力待ちが質問だった")
+    assert session.question_targets is None
+    painted = _paint(session)
+    for component, value in zip(outputs[1:], painted):
+        if isinstance(component, gr.Dropdown) and isinstance(value, dict):
+            assert not value.get("visible")
+
+
+def test_submit_text_composes_the_question_from_the_dropdown(session):
+    """UI は相手と本文を別々に受け取り、エンジンには 1 行にして渡す。"""
+    from web.app import submit_text
+
+    for _ in session.pump():
+        pass
+    while not session.done and session.pending is not None:
+        if session.pending.kind == "question":
+            target = session.question_targets[0]
+            list(submit_text("あなたの役職は何ですか？", target, session))
+            asked = session.engine.state.questions
+            assert asked, "質問が届いていない"
+            assert asked[-1][0] == target
+            assert asked[-1][1] == "あなたの役職は何ですか？"
+            return
+        prompt = session.pending
+        answer = (
+            "私は村人です。" if prompt.kind == "speech" else prompt.options[0]
+        )
+        for _ in session.reply(answer):
+            pass
+    pytest.fail("質問フェーズに到達しなかった")
+
+
+def test_an_empty_question_ends_the_phase(session):
+    from web.app import submit_text
+
+    for _ in session.pump():
+        pass
+    while not session.done and session.pending is not None:
+        if session.pending.kind == "question":
+            list(submit_text("   ", session.question_targets[0], session))
+            # 質問フェーズを抜けて投票に進んでいるはず。
+            assert session.done or session.pending.kind in {"vote", "runoff", "hunter"}
+            return
+        prompt = session.pending
+        answer = (
+            "私は村人です。" if prompt.kind == "speech" else prompt.options[0]
+        )
+        for _ in session.reply(answer):
+            pass
+    pytest.fail("質問フェーズに到達しなかった")
+
+
+def test_the_end_button_leaves_the_question_phase(session):
+    from web.app import end_questions
+
+    for _ in session.pump():
+        pass
+    while not session.done and session.pending is not None:
+        if session.pending.kind == "question":
+            list(end_questions(session))
+            assert session.done or session.pending.kind in {"vote", "runoff", "hunter"}
+            return
+        prompt = session.pending
+        answer = (
+            "私は村人です。" if prompt.kind == "speech" else prompt.options[0]
+        )
+        for _ in session.reply(answer):
+            pass
+    pytest.fail("質問フェーズに到達しなかった")

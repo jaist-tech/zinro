@@ -59,6 +59,8 @@ def _paint(session: Session | None, status: str | None = None):
             "**待機中**",
             "",
             gr.update(visible=False),
+            gr.update(visible=False, choices=[], value=None),
+            gr.update(visible=False),
             gr.update(visible=False),
             gr.update(choices=[], value=None),
             status or IDLE_STATUS,
@@ -66,6 +68,7 @@ def _paint(session: Session | None, status: str | None = None):
 
     view = session.view
     choices = session.awaiting_choice
+    targets = session.question_targets
     return (
         list(view.messages),
         view.system_text,
@@ -76,6 +79,13 @@ def _paint(session: Session | None, status: str | None = None):
         # 別々の update に分ける。Row に choices を渡すと
         # ``Row.__init__() got an unexpected keyword argument 'choices'`` になる。
         gr.update(visible=session.awaiting_text),
+        # 質問フェーズだけ、相手を選ぶドロップダウンと終了ボタンを出す。
+        gr.update(
+            visible=targets is not None,
+            choices=targets or [],
+            value=(targets[0] if targets else None),
+        ),
+        gr.update(visible=targets is not None),
         gr.update(visible=choices is not None),
         gr.update(
             choices=choices or [],
@@ -209,11 +219,26 @@ def resume_game(ident, model, host, state):
         yield session, *painted, gr.Tabs(selected="play")
 
 
-def submit_text(text, state):
+def submit_text(text, target, state):
     if state is None or state.done or not state.awaiting_text:
         yield state, *_paint(state, status="いまは入力を受け付けていません。")
         return
-    for painted in _pump(state, state.reply(text or "")):
+    payload = text or ""
+    if state.question_targets is not None:
+        # エンジンは「A: 質問」の 1 行を受け取る。利用者に書式を
+        # 覚えさせず、選んだ相手から組み立てる。
+        body = payload.strip()
+        payload = f"{target}: {body}" if body and target else "done"
+    for painted in _pump(state, state.reply(payload)):
+        yield state, *painted
+
+
+def end_questions(state):
+    """質問フェーズを終える。"""
+    if state is None or state.done or state.question_targets is None:
+        yield state, *_paint(state, status="いまは質問フェーズではありません。")
+        return
+    for painted in _pump(state, state.reply("done")):
         yield state, *painted
 
 
@@ -280,6 +305,13 @@ def build() -> gr.Blocks:
                         chat = gr.Chatbot(label="議論", height=520, show_label=False)
                         status = gr.Markdown(IDLE_STATUS)
                         with gr.Row(visible=False) as text_row:
+                            q_target = gr.Dropdown(
+                                [],
+                                show_label=False,
+                                visible=False,
+                                container=False,
+                                scale=1,
+                            )
                             textbox = gr.Textbox(
                                 show_label=False,
                                 placeholder="発言・質問を入力して Enter",
@@ -287,6 +319,9 @@ def build() -> gr.Blocks:
                                 autofocus=True,
                             )
                             send_btn = gr.Button("送信", variant="primary", scale=1)
+                            end_q_btn = gr.Button(
+                                "質問を終える", visible=False, scale=1
+                            )
                         with gr.Row(visible=False) as choice_row:
                             choices = gr.Radio([], show_label=False, scale=4)
                             choose_btn = gr.Button("決定", variant="primary", scale=1)
@@ -332,6 +367,8 @@ def build() -> gr.Blocks:
             phase,
             result,
             text_row,
+            q_target,
+            end_q_btn,
             choice_row,
             choices,
             status,
@@ -346,11 +383,14 @@ def build() -> gr.Blocks:
         stop_btn.click(stop_game, inputs=[session], outputs=outputs)
 
         send_btn.click(
-            submit_text, inputs=[textbox, session], outputs=outputs
+            submit_text, inputs=[textbox, q_target, session], outputs=outputs
         ).then(lambda: "", outputs=[textbox])
         textbox.submit(
-            submit_text, inputs=[textbox, session], outputs=outputs
+            submit_text, inputs=[textbox, q_target, session], outputs=outputs
         ).then(lambda: "", outputs=[textbox])
+        end_q_btn.click(end_questions, inputs=[session], outputs=outputs).then(
+            lambda: "", outputs=[textbox]
+        )
         choose_btn.click(submit_choice, inputs=[choices, session], outputs=outputs)
 
         # 履歴タブを開くたびに読み直す。対局を終えた直後でも最新が出る。
