@@ -58,10 +58,24 @@ python run.py --provider custom \
   --model gemini-3.5-flash-lite
 ```
 
-Web UI では「プロバイダ」を「カスタム API」にすると接続先とモデルが Gemini の既定値に切り替わる。
+Web UI では「プロバイダ」を「カスタム API」にし、接続先に Gemini を選ぶ。
 API キーは同じ行の欄に入れるか、サーバーを `ZINRO_API_KEY` を設定して起動しておく。
 キーはコマンドライン引数では受け取らない（`ps` とシェル履歴に残るため）。
 相手が知らないフィールド（Gemini は `seed`）を 400 で拒否したら、そのフィールドを落として以後送らない。
+
+### vLLM でローカル推論（DGX Spark で確認）
+
+Ollama より速い。GB10 で Nemotron 3.5 Lightning（30B MoE、3B 活性、NVFP4）が
+生成 40 tok/s 前後、1 局 1 周が 15 秒ほどで回る（qwen3.8:27b は Ollama で 5〜13 tok/s）。
+
+```bash
+python3 -m venv ~/.venv-vllm && ~/.venv-vllm/bin/pip install vllm ninja
+tools/serve_vllm.sh                      # モデルの取得と起動。初回は JIT コンパイルで 30〜40 分かかる
+python run.py --provider custom --base-url http://127.0.0.1:8000/v1 --model nemotron-3.5-lightning
+```
+
+Web UI では「プロバイダ」を「カスタム API」にすると、動いている vLLM を見つけてモデル一覧を出す。
+つまずきどころは `tools/serve_vllm.sh` のコメントにまとめてある。
 
 ## 仕組み
 

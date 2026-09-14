@@ -64,6 +64,8 @@ class Fact:
     step: str = ""
     #: ルールセットが後で参照する構造化された中身（例: 交換後のカード）。
     data: dict[str, str] = field(default_factory=dict)
+    #: この事実を知る本人。1 つの手順が複数人に別々の事実を告げることがある。
+    owner: PlayerName = ""
 
 
 @dataclass(slots=True, frozen=True)
@@ -222,7 +224,7 @@ class Table:
     def tell(
         self, name: PlayerName, text: str, step: str = "", **data: str
     ) -> Fact:
-        fact = Fact(text=text, step=step, data=dict(data))
+        fact = Fact(text=text, step=step, data=dict(data), owner=name)
         self.facts[name].append(fact)
         return fact
 
@@ -288,6 +290,7 @@ class Table:
                         text=f["text"],
                         step=f.get("step", ""),
                         data=dict(f.get("data") or {}),
+                        owner=n,
                     )
                     for f in facts
                 ]

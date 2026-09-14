@@ -65,6 +65,23 @@ def test_gm_calls_every_role_and_tells_the_human_privately(tmp_log):
     assert engine.table.fact(human, "seer") is not None
 
 
+def test_the_second_werewolf_is_told_who_their_partner_is(tmp_log):
+    """顔合わせの事実は行動者ひとりのものではない。2 人目の人狼が人間でも届く。"""
+    settings = Settings(model="fake", ruleset="onuw", seed=3, talk_rounds=1, log_dir=tmp_log,
+                        ruleset_options={"human_role": "人狼"})
+    engine, events = run(settings, lambda p: p.options[0] if p.options and not p.free_text else "")
+    table = engine.table
+    human = table.human.name
+    partner = next(n for n in table.names if n != human and table.dealt[n] == "werewolf")
+    assert table.names.index(partner) < table.names.index(human)  # 人間は 2 人目の人狼
+    mine = [line for e in events if isinstance(e, ev.PrivateInfo) and e.player == human for line in e.lines]
+    assert f"仲間の人狼は {partner} だ。" in mine
+    assert f"仲間の人狼は {human} だ。" not in mine  # 相方の事実は相方のもの
+    text = engine.log.text_path.read_text(encoding="utf-8")
+    assert f"({human} だけが知る) 仲間の人狼は {partner} だ。" in text
+    assert f"({partner} だけが知る) 仲間の人狼は {human} だ。" in text
+
+
 def test_everyone_speaks_in_seat_order_and_human_turn_is_recorded(tmp_log):
     settings = Settings(model="fake", ruleset="onuw", seed=2, talk_rounds=2, log_dir=tmp_log,
                         ruleset_options={"human_role": "村人"})

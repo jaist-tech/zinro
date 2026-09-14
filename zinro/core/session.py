@@ -179,9 +179,7 @@ class Session:
 
     def pump(self) -> Iterator[ev.Event]:
         """次の ``Prompt`` か対局終了まで進める。イベントごとに ``yield``。"""
-        if self.done:
-            return
-        while True:
+        while not self.done:
             try:
                 event = self._generator.send(self._to_send)
             except StopIteration:
@@ -191,9 +189,14 @@ class Session:
             self._to_send = None
             self.view.absorb(event)
             yield event
+            if self.done:  # 進行中に停止要求が来た
+                break
             if isinstance(event, ev.Prompt):
                 self.pending = event
                 return
+        # cancel() は generator の実行中に来たので閉じられなかった。
+        # 中にいたのはこちらなので、降りたいまここで閉じる。
+        self._close()
 
     def reply(self, value: str) -> Iterator[ev.Event]:
         if self.pending is None:
@@ -202,10 +205,19 @@ class Session:
         self._to_send = value
         yield from self.pump()
 
+    def _close(self) -> None:
+        try:
+            self._generator.close()
+        except ValueError:
+            # 別のスレッドがまだ generator を回している。そちらが done を見て降り、
+            # 自分で閉じる。
+            pass
+
     def cancel(self) -> None:
-        self._generator.close()
+        """停止要求。進行中なら、次の区切りで降りる。"""
         self.done = True
         self.pending = None
+        self._close()
 
     # ---------------- UI 補助 ----------------
     @property

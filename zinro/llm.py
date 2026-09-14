@@ -452,7 +452,11 @@ class OpenAIClient(BaseClient):
             body["stream_options"] = {"include_usage": True}
         if schema is not None:
             body["response_format"] = self._response_format(schema)
-        # 事業者ごとの指定（思考の抑止など）をそのまま通す。
+        if not self.settings.think:
+            # vLLM 系の思考モデル（Qwen3 / Nemotron など）は chat template の引数で
+            # 思考を切る。知らない相手は 400 で拒否するので、その場合は落として送り直す。
+            body["chat_template_kwargs"] = {"enable_thinking": False}
+        # 事業者ごとの指定をそのまま通す（上の既定値を上書きできる）。
         body.update(self.settings.extra_body)
         for field_name in self._unsupported:
             body.pop(field_name, None)

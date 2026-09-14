@@ -87,8 +87,10 @@ def test_two_wolves_know_each_other_and_minion_knows_them():
     t = make_table(R, {"a": WEREWOLF, "b": WEREWOLF, "c": MINION, "d": SEER, "e": VILLAGER}, center=(ROBBER, TROUBLEMAKER, TANNER))
     steps = {s.id: s for s in R.night_steps(t)}
     assert steps[WEREWOLF].options is None
-    steps[WEREWOLF].apply(t, None)
+    result = steps[WEREWOLF].apply(t, None)
     assert t.fact("a", "werewolf").data["partners"] == "b"
+    # 顔合わせは 2 人ぶんの事実を返す。どちらも持ち主が違う。
+    assert [(f.owner, f.data["partners"]) for f in result.facts] == [("a", "b"), ("b", "a")]
     steps[MINION].apply(t, None)
     assert t.fact("c", "minion").data["wolves"] == "a、b"
 

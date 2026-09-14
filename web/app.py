@@ -31,17 +31,43 @@ LOG_DIR = ROOT / "log"
 REDRAW_INTERVAL = 0.12
 IDLE_STATUS = "▶ 「ゲーム開始」を押してください。"
 ANY_ROLE = "おまかせ"
-#: OpenAI 互換で使える接続先の例。Gemini は API キーで認証する。
+#: OpenAI 互換で使える接続先。手元の vLLM と Gemini を候補に出す。
+VLLM_URL = "http://127.0.0.1:8000/v1"
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/openai"
 GEMINI_MODEL = "gemini-3.5-flash-lite"
+CUSTOM_URLS = [("vLLM（このマシン）", VLLM_URL), ("Gemini", GEMINI_URL)]
 
 
-def _provider_changed(provider: str, base_url: str):
-    """プロバイダを切り替えたら、接続先とモデルの既定値をそれらしく差し替える。"""
+def _list_models(provider: str, base_url: str, api_key: str) -> list[str]:
+    """接続先が返すモデル一覧。届かなければ空。"""
+    try:
+        settings = Settings(provider=provider, base_url=base_url, api_key=(api_key or "").strip() or None, timeout=3)
+        return make_client(settings).available_models()
+    except LLMError:
+        return []
+
+
+def _provider_changed(provider: str, base_url: str, api_key: str):
+    """プロバイダを切り替えたら、接続先とモデルをそれらしく差し替える。
+
+    カスタムなら手元の vLLM を先に叩き、動いていればそれを、なければ Gemini を出す。
+    """
     if provider == PROVIDER_CUSTOM:
-        url = base_url if base_url and base_url != DEFAULT_OLLAMA_URL else GEMINI_URL
-        return gr.update(value=url), gr.update(value=GEMINI_MODEL)
-    return gr.update(value=DEFAULT_OLLAMA_URL), gr.update(value=DEFAULT_MODEL)
+        models = _list_models(provider, VLLM_URL, api_key)
+        if models:
+            return gr.update(value=VLLM_URL), gr.update(choices=models, value=models[0])
+        return gr.update(value=GEMINI_URL), gr.update(choices=[GEMINI_MODEL], value=GEMINI_MODEL)
+    models = _list_models(provider, DEFAULT_OLLAMA_URL, "") or [DEFAULT_MODEL]
+    chosen = DEFAULT_MODEL if DEFAULT_MODEL in models else models[0]
+    return gr.update(value=DEFAULT_OLLAMA_URL), gr.update(choices=models, value=chosen)
+
+
+def _base_url_changed(provider: str, base_url: str, api_key: str, current: str):
+    """接続先を変えたら、そこにあるモデルを一覧に入れる。届かなければ今の値のまま。"""
+    models = _list_models(provider, base_url, api_key)
+    if not models:
+        return gr.update()
+    return gr.update(choices=models, value=current if current in models else models[0])
 
 
 def discover_models() -> list[str]:
@@ -244,7 +270,10 @@ def build() -> gr.Blocks:
                             [("Ollama（ローカル）", PROVIDER_OLLAMA), ("カスタム API（OpenAI 互換・Gemini など）", PROVIDER_CUSTOM)],
                             value=PROVIDER_OLLAMA, label="プロバイダ", scale=2,
                         )
-                        base_url = gr.Textbox(DEFAULT_OLLAMA_URL, label="接続先", placeholder=GEMINI_URL, scale=3)
+                        base_url = gr.Dropdown(
+                            [("Ollama（このマシン）", DEFAULT_OLLAMA_URL), *CUSTOM_URLS],
+                            value=DEFAULT_OLLAMA_URL, allow_custom_value=True, label="接続先", scale=3,
+                        )
                         api_key = gr.Textbox("", label="API キー（カスタム API のとき。空なら環境変数 ZINRO_API_KEY）", type="password", scale=2)
                     with gr.Row():
                         variant = gr.Dropdown(
@@ -295,7 +324,8 @@ def build() -> gr.Blocks:
         history_outputs = [table, history_ids, detail, resume_btn, selected_id]
 
         variant.change(lambda v: gr.update(choices=role_names(v), value=ANY_ROLE), inputs=[variant], outputs=[my_role])
-        provider.change(_provider_changed, inputs=[provider, base_url], outputs=[base_url, model])
+        provider.change(_provider_changed, inputs=[provider, base_url, api_key], outputs=[base_url, model])
+        base_url.change(_base_url_changed, inputs=[provider, base_url, api_key, model], outputs=[model])
         start_btn.click(start_game, inputs=[model, provider, base_url, api_key, variant, deck, rounds, seed, my_role, session], outputs=outputs)
         stop_btn.click(stop_game, inputs=[session], outputs=outputs)
         send_btn.click(submit_text, inputs=[textbox, session], outputs=outputs).then(lambda: "", outputs=[textbox])

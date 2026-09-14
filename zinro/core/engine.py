@@ -291,12 +291,15 @@ class Engine:
         result = step.apply(table, choice)
         if step.actor is not None:
             self.log.write(f"  [{step.id}] {step.actor}: {choice if choice is not None else '—'}")
-            for fact in result.facts:
-                self.log.write(f"    ({step.actor} だけが知る) {fact.text}")
+        for fact in result.facts:
+            self.log.write(f"    ({fact.owner or step.actor} だけが知る) {fact.text}")
         for line in result.announce:
             yield self._gm(line, kind)
-        if step.actor is not None and table.is_human(step.actor) and result.facts:
-            yield ev.PrivateInfo(player=step.actor, lines=[f.text for f in result.facts])
+        # 人狼の顔合わせのように、1 つの手順が行動者以外にも事実を告げることがある。
+        for owner in dict.fromkeys(f.owner or step.actor for f in result.facts):
+            if owner is not None and table.is_human(owner):
+                lines = [f.text for f in result.facts if (f.owner or step.actor) == owner]
+                yield ev.PrivateInfo(player=owner, lines=lines)
         return result
 
     # ---------------------------------------------------------------- 話し合い
