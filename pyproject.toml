@@ -1,6 +1,6 @@
 [project]
 name = "zinro"
-version = "0.2.0"
+version = "0.3.0"
 description = "LLM-driven One Night Werewolf (ワンナイト人狼) with local Ollama models"
 requires-python = ">=3.10"
 dependencies = ["gradio>=5.0"]

@@ -33,9 +33,6 @@ class GameLog:
         with self.text_path.open("a", encoding="utf-8") as handle:
             handle.write(line.rstrip("\n") + "\n")
 
-    def section(self, title: str) -> None:
-        self.write(f"=== {title} ===")
-
     def dump_json(self, payload: dict[str, Any]) -> None:
         """進行状況を書き出す。
 

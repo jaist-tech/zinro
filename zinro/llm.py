@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 import urllib.error
@@ -28,7 +29,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterator, Sequence, TypeVar
 
-from .config import PROVIDER_OLLAMA, PROVIDER_OPENAI, Settings
+from .config import PROVIDER_CUSTOM, PROVIDER_OLLAMA, PROVIDER_OPENAI, Settings
 
 
 class LLMError(RuntimeError):
@@ -39,16 +40,16 @@ class ModelMissingError(LLMError):
     """指定されたモデルが使えない。"""
 
 
+class AuthError(LLMError):
+    """認証に失敗した。再試行しても直らないので、代替手に落とさず対局を止める。"""
+
+
 @dataclass(slots=True)
 class LLMResult:
     text: str
     elapsed: float
     prompt_tokens: int = 0
     eval_tokens: int = 0
-
-    @property
-    def tokens_per_second(self) -> float:
-        return self.eval_tokens / self.elapsed if self.elapsed > 0 else 0.0
 
 
 @dataclass(slots=True)
@@ -175,7 +176,7 @@ class BaseClient:
         except urllib.error.HTTPError as exc:  # pragma: no cover - 環境依存
             detail = exc.read().decode("utf-8", "replace")[:400]
             if exc.code in (401, 403):
-                raise LLMError(
+                raise AuthError(
                     f"認証に失敗しました（HTTP {exc.code}）。"
                     f"API キーを確認してください（環境変数 {self.settings.api_key_env}）。"
                 ) from exc
@@ -391,9 +392,41 @@ class OpenAIClient(BaseClient):
 
     def __init__(self, settings: Settings) -> None:
         super().__init__(settings)
+        # キーは設定に直接あればそれ、なければ環境変数から。ファイルや引数には置かない。
+        if not self.settings.api_key:
+            self.settings.api_key = api_key_from_env(self.settings.api_key_env)
         #: json_schema を受け付けない実装があるので、拒否されたら
         #: json_object に落として以後それを使う。
         self._schema_supported = True
+        #: 相手が「知らない」と拒否したフィールド。Gemini の互換 API は ``seed`` を
+        #: 受け付けない（HTTP 400 Unknown name "seed"）。一度拒否されたら以後は送らない。
+        self._unsupported: set[str] = set()
+
+    _UNKNOWN_FIELD = re.compile(r'Unknown name \\?"(\w+)\\?"')
+
+    def _drop_unknown_field(self, exc: LLMError) -> bool:
+        match = self._UNKNOWN_FIELD.search(str(exc))
+        if match and match.group(1) not in self._unsupported:
+            self._unsupported.add(match.group(1))
+            return True
+        return False
+
+    def chat(self, system, user, **kw):
+        try:
+            return super().chat(system, user, **kw)
+        except LLMError as exc:
+            if not self._drop_unknown_field(exc):
+                raise
+            return super().chat(system, user, **kw)
+
+    def chat_stream(self, system, user, **kw):
+        try:
+            yield from super().chat_stream(system, user, **kw)
+        except LLMError as exc:
+            # 相手が知らないフィールドを拒否した場合だけ、それを落として一度やり直す。
+            if not self._drop_unknown_field(exc):
+                raise
+            yield from super().chat_stream(system, user, **kw)
 
     def _endpoint(self, streaming: bool) -> str:
         return f"{self.settings.base_url.rstrip('/')}/chat/completions"
@@ -421,6 +454,8 @@ class OpenAIClient(BaseClient):
             body["response_format"] = self._response_format(schema)
         # 事業者ごとの指定（思考の抑止など）をそのまま通す。
         body.update(self.settings.extra_body)
+        for field_name in self._unsupported:
+            body.pop(field_name, None)
         return body
 
     def _response_format(self, schema: dict[str, Any]) -> dict[str, Any]:
@@ -489,13 +524,17 @@ class OpenAIClient(BaseClient):
             url = f"{self.settings.base_url.rstrip('/')}/models"
             with self._open(url, None, method="GET") as response:
                 body = json.loads(response.read())
+        except AuthError:
+            raise
         except LLMError:
             return []
-        return [m["id"] for m in body.get("data", [])]
+        # Gemini の互換 API は "models/gemini-..." の形で返す。指定は接頭辞なしで通るので揃える。
+        return [str(m["id"]).removeprefix("models/") for m in body.get("data", [])]
 
 
 CLIENTS: dict[str, type[BaseClient]] = {
     PROVIDER_OLLAMA: OllamaClient,
+    PROVIDER_CUSTOM: OpenAIClient,
     PROVIDER_OPENAI: OpenAIClient,
 }
 

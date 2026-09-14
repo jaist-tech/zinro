@@ -20,7 +20,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-from .state import PlayerId
+from .core.table import PlayerName as PlayerId
 
 # ---------------------------------------------------------------- 確実なゴミの除去
 #: CSI / OSC / 単独エスケープなど、端末制御シーケンス全般。
