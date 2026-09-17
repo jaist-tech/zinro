@@ -1,0 +1,29 @@
+{
+  "seconds": 32,
+  "game_id": "20260917/game_052856_658374",
+  "error": null,
+  "consoleErrors": [],
+  "gameOver": {
+    "type": "GameOver",
+    "headline": "村人陣営の勝利",
+    "detail": "A（人狼）を処刑した。",
+    "winners": [
+      "B",
+      "C",
+      "D",
+      "E"
+    ],
+    "log_path": "/home/xupengfei/zinro/log/game/20260917/game_052856_658374.txt",
+    "usage": {
+      "calls": 15,
+      "failures": 0,
+      "retries": 0,
+      "fallbacks": 0,
+      "total_seconds": 40.6,
+      "mean_seconds": 2.7,
+      "prompt_tokens": 16867,
+      "eval_tokens": 868
+    }
+  },
+  "speeches": 5
+}

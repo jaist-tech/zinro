@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ZINRO · 视觉稿预览</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; background: #101218; color: #eeedf2; font-family: system-ui, sans-serif; }
+    header { padding: 24px 5vw 18px; border-bottom: 1px solid #30323c; }
+    .bar { display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 22px; letter-spacing: .04em; }
+    p { color: #aeb0bf; font-size: 14px; line-height: 1.7; }
+    nav { display: flex; flex-wrap: wrap; gap: 8px; }
+    button, a { font: inherit; font-size: 14px; border-radius: 8px; padding: 11px 18px; }
+    button { cursor: pointer; color: #d9d8e3; border: 1px solid #434553; background: #1c1f28; }
+    button[aria-pressed="true"] { background: #e1d5b8; color: #201d18; border-color: #e1d5b8; }
+    button:focus-visible, a:focus-visible { outline: 3px solid #bcabfb; outline-offset: 4px; }
+    a { color: #e1d5b8; text-decoration: none; }
+    main { padding: 24px 3vw 40px; }
+    figure { margin: 0 auto; max-width: 1600px; }
+    .image-link { display: block; padding: 0; border-radius: 0; }
+    img { display: block; width: 100%; height: auto; border-radius: 8px; background: #1c1f28; }
+    figcaption { margin-top: 16px; text-align: center; color: #aeb0bf; font-size: 14px; }
+    @media (max-width: 600px) { header { padding: 20px; } main { padding: 20px 10px; } button { padding: 10px 14px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="bar">
+      <h1>ZINRO <span style="font-weight:400;color:#aeb0bf">/ 视觉稿预览</span></h1>
+      <a id="original" href="assets/design-1.png" target="_blank" rel="noopener">打开原图 ↗</a>
+    </div>
+    <p>三种伪 3D 视觉方向。下方是静态设计稿，图中的游戏按钮尚不可操作。点击图片可打开原图放大查看。</p>
+    <nav aria-label="选择视觉稿">
+      <button type="button" data-design="1" aria-pressed="true">方案 1</button>
+      <button type="button" data-design="2" aria-pressed="false">方案 2</button>
+      <button type="button" data-design="3" aria-pressed="false">方案 3</button>
+    </nav>
+  </header>
+  <main>
+    <figure>
+      <a class="image-link" id="enlarge" href="assets/design-1.png" target="_blank" rel="noopener" aria-label="打开当前视觉稿原图">
+        <img id="design" src="assets/design-1.png" alt="方案 1：深色金边伪 3D 人狼牌桌视觉稿" width="1488" height="1056">
+      </a>
+      <figcaption id="caption" aria-live="polite">方案 1 / 3</figcaption>
+    </figure>
+  </main>
+  <script>
+    const descriptions = ['深色金边伪 3D 人狼牌桌', '暖白与森林绿的立体桌游', '浅紫色立体身份卡牌'];
+    function showDesign() {
+      const match = location.hash.match(/^#([123])$/);
+      const selected = match ? Number(match[1]) : 1;
+      const path = `assets/design-${selected}.png`;
+      document.querySelector('#design').src = path;
+      document.querySelector('#design').alt = `方案 ${selected}：${descriptions[selected - 1]}视觉稿`;
+      document.querySelector('#original').href = path;
+      document.querySelector('#enlarge').href = path;
+      document.querySelector('#caption').textContent = `方案 ${selected} / 3`;
+      document.querySelectorAll('[data-design]').forEach(button => button.setAttribute('aria-pressed', String(Number(button.dataset.design) === selected)));
+    }
+    document.querySelectorAll('[data-design]').forEach(button => button.addEventListener('click', () => { location.hash = button.dataset.design; }));
+    window.addEventListener('hashchange', showDesign);
+    showDesign();
+  </script>
+</body>
+</html>

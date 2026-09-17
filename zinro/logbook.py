@@ -19,7 +19,7 @@ class GameLog:
         now = datetime.now()
         self.dir = Path(base_dir) / kind / now.strftime("%Y%m%d")
         self.dir.mkdir(parents=True, exist_ok=True)
-        stamp = now.strftime("%H%M%S")
+        stamp = now.strftime("%H%M%S_%f")
         self.text_path = self.dir / f"game_{stamp}.txt"
         self.json_path = self.dir / f"game_{stamp}.json"
         self.started_at = now

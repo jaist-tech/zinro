@@ -48,6 +48,8 @@ class Settings:
     ruleset_options: dict[str, Any] = field(default_factory=dict)
     #: 昼に座席順で全員が話す周回数。
     talk_rounds: int = 2
+    #: NPC speech language; rule identifiers and JSON choices remain canonical.
+    language: str = "ja"
     #: 全員 NPC の自動対局。
     auto: bool = False
     debug: bool = False

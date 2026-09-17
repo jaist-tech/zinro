@@ -64,6 +64,7 @@ class Engine:
                 ruleset=cfg.get("ruleset", settings.ruleset),
                 ruleset_options=cfg.get("ruleset_options", settings.ruleset_options),
                 talk_rounds=cfg.get("talk_rounds", settings.talk_rounds),
+                language=cfg.get("language", "ja"),
                 auto=cfg.get("auto", settings.auto),
                 seed=cfg.get("seed", settings.seed),
             )

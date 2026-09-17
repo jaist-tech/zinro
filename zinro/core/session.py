@@ -171,6 +171,7 @@ class Session:
     ) -> None:
         self.settings = settings
         self.engine = Engine(settings, client=client, resume=resume)
+        self.settings = self.engine.settings
         self.view = View()
         self._generator = self.engine.run()
         self._to_send: Any = None

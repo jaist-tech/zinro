@@ -45,7 +45,7 @@ class Npc:
             self._debug(label, text)
 
     def _system(self, table: Table, name: PlayerName) -> str:
-        return prompts.system_prompt(table, self.rules, name)
+        return prompts.system_prompt(table, self.rules, name, self.settings.language)
 
     # ---------------------------------------------------------------- 発言
     def speak_iter(
@@ -73,6 +73,7 @@ class Npc:
                 min_chars=self.settings.say_min_chars,
                 max_chars=self.settings.say_max_chars,
                 retry_note=note,
+                language=self.settings.language,
             )
             self._log(f"speak/{name}/{attempt}", user)
             try:
@@ -93,7 +94,7 @@ class Npc:
                 continue
 
             text = guard.polish(raw, name, max_chars=self.settings.say_max_chars)
-            problem = guard.inspect(text, secrets=secrets, min_chars=self.settings.say_min_chars // 3)
+            problem = guard.inspect(text, secrets=secrets, min_chars=self.settings.say_min_chars // 3, language=self.settings.language)
             if problem is not None:
                 self.client.usage.retries += 1
                 self._log(f"speak/{name}/rejected", f"{problem} | {text[:120]!r}")
@@ -117,6 +118,10 @@ class Npc:
 
     def _compose_fallback(self, table: Table, name: PlayerName) -> str:
         """LLM が使える台詞を返せなかったときの、最低限の一言。"""
+        if self.settings.language == "zh":
+            return "我暂时没有更多线索，想先听听大家的看法。"
+        if self.settings.language == "en":
+            return "I have no more information to share yet. I would like to hear what everyone else thinks."
         last = table.last_utterance()
         if last is not None and name in last.addressed:
             return f"{last.speaker}さん、その点については今は何も言えません。他の方の話を聞かせてください。"

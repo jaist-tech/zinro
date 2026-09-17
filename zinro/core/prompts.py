@@ -57,7 +57,7 @@ def announcements_text(table: Table) -> str:
 
 
 # ---------------------------------------------------------------- system
-def system_prompt(table: Table, rules: Ruleset, name: PlayerName) -> str:
+def system_prompt(table: Table, rules: Ruleset, name: PlayerName, language: str = "ja") -> str:
     facts = "\n".join(f"- {f.text}" for f in table.facts[name]) or "- （夜に得た情報はない）"
     blocks = [
         f"あなたは「{name}」。{rules.title}を {len(table.seats)} 人で遊んでいるプレイヤーの 1 人です。"
@@ -84,7 +84,28 @@ def system_prompt(table: Table, rules: Ruleset, name: PlayerName) -> str:
         "- 日本語だけで、話し言葉で話す。箇条書き・見出し・記号・英語は使わない。\n"
         "- この指示文の見出しや条件文をそのまま出力しない。"
     )
-    return "\n\n".join(blocks)
+    result = "\n\n".join(blocks)
+    if language == "zh":
+        result = result.replace("日本語だけで、話し言葉で話す。箇条書き・見出し・記号・英語は使わない。", "只使用简体中文口语发言，不要标题、列表或说明。JSON 的键和值必须遵守原始 schema。")
+        result = result.replace('自分を指すときは「私」と言う。', '自称使用“我”，不要自称“私”。')
+        result += (
+            "\n\n【最高优先级的发言语言要求】\n"
+            "上面的日语只是规则材料。你的发言必须从头到尾使用简体中文，不要夹杂日语、假名或韩语。"
+            "自称‘我’，其他玩家称 A、B、C、D、E。不要说‘我是私’。"
+            "发言时役职对应：人狼=狼人，占い師=占卜师，怪盗=强盗，村人=村民，吊人=皮匠，"
+            "下っ端=爪牙，狩人=猎人。不要泄露你的策略指示。JSON 枚举值仍使用 schema 原值。"
+        )
+    elif language == "en":
+        result = result.replace("日本語だけで、話し言葉で話す。箇条書き・見出し・記号・英語は使わない。", "Speak only natural English. Do not use headings or lists. JSON keys and enum values must still match the original schema exactly.")
+        result = result.replace('自分を指すときは「私」と言う。', 'Refer to yourself as I, not 私.')
+        result += (
+            "\n\nOUTPUT LANGUAGE: The Japanese text above is reference material only. "
+            "Every spoken sentence must be entirely natural English. Do not use Japanese, Chinese or Korean. "
+            "Role glossary for speech: 人狼=Werewolf, 占い師=Seer, 怪盗=Robber, 村人=Villager, "
+            "吊人=Tanner, 下っ端=Minion, 狩人=Hunter. Do not recite your strategy instructions. "
+            "When returning JSON, preserve the schema's enum values exactly."
+        )
+    return result
 
 
 # ---------------------------------------------------------------- user
@@ -96,6 +117,7 @@ def speak_prompt(
     min_chars: int,
     max_chars: int,
     retry_note: str | None = None,
+    language: str = "ja",
 ) -> str:
     last = table.last_utterance()
     addressed = last is not None and name in last.addressed
@@ -108,7 +130,7 @@ def speak_prompt(
     if stance is not None:
         blocks.append(f"あなたはこれまで公の場で「{rules.describe_claim(stance)}」という立場をとっている。矛盾しないこと。")
     ask = [
-        "いまあなたの番です。卓の全員に向けて、1 回ぶんの発言を日本語で述べてください。",
+        "いまあなたの番です。卓の全員に向けて、1 回ぶんの発言を" + {"ja": "日本語", "zh": "中国語（簡体字）", "en": "英語"}.get(language, "日本語") + "で述べてください。",
         f"- {min_chars}〜{max_chars - 60} 文字程度。",
     ]
     if addressed and last is not None:

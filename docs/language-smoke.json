@@ -1,0 +1,64 @@
+[
+  {
+    "language": "zh",
+    "done": true,
+    "error": null,
+    "outcome": {
+      "type": "GameOver",
+      "headline": "人狼陣営の勝利",
+      "detail": "人狼ではない D、E を処刑してしまった。",
+      "winners": [
+        "A"
+      ],
+      "log_path": "/home/xupengfei/zinro/log/game/20260917/game_053424_596636.txt",
+      "usage": {
+        "calls": 17,
+        "failures": 0,
+        "retries": 6,
+        "fallbacks": 2,
+        "total_seconds": 45.8,
+        "mean_seconds": 2.7,
+        "prompt_tokens": 23063,
+        "eval_tokens": 1051
+      }
+    },
+    "speeches": [
+      "我暂时没有更多线索，想先听听大家的看法。",
+      "B: 我是村民,沒有夜間能力。現在手頭沒有具體線索,想先聽聽大家的看法。如果有人突然很激進地推薦人選,或是試圖掩蓋自身的行為,那值得我們注意。我現在傾向於先觀察大家的發言模式,看看是否有誰的說法有明顯邏輯漏洞。",
+      "C: 我是村民,沒有夜間能力。B的發言很普通,沒有特別之處。我傾向於觀察D和E的互動,看看是否有誰試圖掩蓋什麼。現在的狀況,大家都在觀察,先保持審慎比較好。",
+      "我暂时没有更多线索，想先听听大家的看法。",
+      "我想听听大家夜间获得的线索。"
+    ]
+  },
+  {
+    "language": "en",
+    "done": true,
+    "error": null,
+    "outcome": {
+      "type": "GameOver",
+      "headline": "人狼陣営の勝利",
+      "detail": "人狼ではない D、E を処刑してしまった。",
+      "winners": [
+        "A"
+      ],
+      "log_path": "/home/xupengfei/zinro/log/game/20260917/game_053502_912251.txt",
+      "usage": {
+        "calls": 17,
+        "failures": 0,
+        "retries": 1,
+        "fallbacks": 0,
+        "total_seconds": 32.7,
+        "mean_seconds": 1.9,
+        "prompt_tokens": 18159,
+        "eval_tokens": 604
+      }
+    },
+    "speeches": [
+      "I'm looking at the table and trying to figure out what's going on. Since I'm a werewolf and I saw only one village person in the center during the night phase, I'm claiming robber. Has anyone else checked the center cards or looked at other people's roles?",
+      "B: I'm a villager. A claims robber and says they didn't swap. I have no special ability and didn't see anything at night. What does everyone else think about the center cards?",
+      "C: I didn't swap last night. Who did you check or swap with?",
+      "I'm a robber. I swapped with E last night and got Seer. E, what card did you get from me?",
+      "I would like to hear what everyone learned last night."
+    ]
+  }
+]

@@ -12,3 +12,6 @@ log/
 eval_*.json
 bench.json
 *.local.toml
+node_modules/
+test-results/
+playwright-report/

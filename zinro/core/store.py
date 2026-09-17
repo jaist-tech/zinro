@@ -46,6 +46,7 @@ def snapshot(
             "ruleset": settings.ruleset,
             "ruleset_options": dict(settings.ruleset_options),
             "talk_rounds": settings.talk_rounds,
+            "language": settings.language,
             "auto": settings.auto,
         },
         "table": table.to_dict(),

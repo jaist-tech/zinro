@@ -1,0 +1,408 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#0b1420" />
+    <title>ZINRO — ワンナイト人狼</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/static/vendor/bootstrap-icons.css" />
+    <link rel="stylesheet" href="/static/style.css" />
+    <script type="module" src="/static/app.js"></script>
+  </head>
+  <body>
+    <a class="skip-link" href="#actions" data-i18n="skipToAction">操作へ移動</a>
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="ZINRO"
+        ><span>ZINRO</span
+        ><small data-i18n="brandSubtitle">ワンナイト人狼</small></a
+      >
+      <nav aria-label="メインナビゲーション">
+        <button class="nav-button active" id="play-nav" data-i18n="play">
+          対局
+        </button>
+        <button class="nav-button" id="history-open">
+          <i class="bi bi-clock-history" aria-hidden="true"></i
+          ><span data-i18n="history">対局の記録</span>
+        </button>
+        <button class="nav-button" id="rules-open">
+          <i class="bi bi-book" aria-hidden="true"></i
+          ><span data-i18n="rules">遊び方</span>
+        </button>
+      </nav>
+      <div class="top-tools">
+        <label class="language-label"
+          ><i class="bi bi-translate" aria-hidden="true"></i
+          ><select id="language" aria-label="Language">
+            <option value="ja">日本語</option>
+            <option value="zh">中文</option>
+            <option value="en">English</option>
+          </select></label
+        >
+        <button
+          id="settings-open"
+          class="icon-button"
+          data-i18n-title="settings"
+          aria-label="対局設定"
+        >
+          <i class="bi bi-gear" aria-hidden="true"></i>
+        </button>
+      </div>
+    </header>
+    <main class="game-layout">
+      <section class="table-side" aria-labelledby="scene-title">
+        <ol class="phase-track" aria-label="ゲームの進行">
+          <li data-phase="night">
+            <i class="bi bi-moon-stars" aria-hidden="true"></i
+            ><span data-i18n="night">夜</span>
+          </li>
+          <li data-phase="day">
+            <i class="bi bi-chat-dots" aria-hidden="true"></i
+            ><span data-i18n="discussion">話し合い</span>
+          </li>
+          <li data-phase="vote">
+            <i class="bi bi-bar-chart" aria-hidden="true"></i
+            ><span data-i18n="vote">投票</span>
+          </li>
+          <li data-phase="reveal">
+            <i class="bi bi-eye" aria-hidden="true"></i
+            ><span data-i18n="reveal">種明かし</span>
+          </li>
+        </ol>
+        <div class="scene-heading">
+          <span class="eyebrow">THE MIDNIGHT TABLE</span>
+          <h1 id="scene-title">夜が明けるまで、秘密をひとつ。</h1>
+          <p id="scene-subtitle">あなたと、4 人の AI。言葉を頼りに、真実へ。</p>
+        </div>
+        <div class="table-stage" id="table-stage">
+          <div id="seats" class="seats" aria-label="プレイヤー"></div>
+          <div class="center-cards" id="center-cards">
+            <div class="playing-card">
+              <img src="/static/assets/card-back.webp" alt="" /><span>Ⅰ</span>
+            </div>
+            <div class="playing-card">
+              <img src="/static/assets/card-back.webp" alt="" /><span>Ⅱ</span>
+            </div>
+            <p data-i18n="centerCards">中央のカード</p>
+          </div>
+          <span class="table-caption">TRUST IS A BEAUTIFUL GAMBLE.</span>
+        </div>
+        <section class="private-card" aria-labelledby="private-title">
+          <img class="private-art" src="/static/assets/card-back.webp" alt="" />
+          <div class="private-content">
+            <div class="private-label">
+              <span id="private-title" data-i18n="yourCard">あなたのカード</span
+              ><button
+                id="hide-role"
+                class="icon-button"
+                data-i18n-title="hideRole"
+                aria-label="カードを隠す"
+              >
+                <i class="bi bi-eye-slash" aria-hidden="true"></i>
+              </button>
+            </div>
+            <h2 id="role-name">まだ、秘密のまま。</h2>
+            <p id="role-description">
+              対局を始めると、あなただけに役職が届きます。
+            </p>
+            <details id="private-details" hidden>
+              <summary data-i18n="nightInfo">夜に知ったこと</summary>
+              <div id="private-info"></div>
+            </details>
+          </div>
+          <span class="private-seal"
+            ><i class="bi bi-lock" aria-hidden="true"></i
+            ><span data-i18n="onlyYou">あなただけに公開</span></span
+          >
+        </section>
+      </section>
+      <aside class="conversation" aria-labelledby="conversation-title">
+        <div class="conversation-heading">
+          <div>
+            <span class="eyebrow">AROUND THE TABLE</span>
+            <h2 id="conversation-title" data-i18n="tableTalk">卓の会話</h2>
+          </div>
+          <span class="live-status" id="live-status">待機中</span>
+        </div>
+        <div
+          id="messages"
+          class="messages"
+          role="log"
+          aria-label="対局の会話"
+          aria-live="polite"
+          aria-relevant="additions text"
+        ></div>
+        <button
+          id="new-messages"
+          class="text-button"
+          hidden
+          data-i18n="newMessages"
+        >
+          新しい発言を見る
+        </button>
+        <section class="action-area" id="actions" tabindex="-1">
+          <p id="action-status" class="action-status" role="status"></p>
+          <div id="error" role="alert" hidden></div>
+          <div id="idle-actions">
+            <button class="primary full" id="start-open">
+              <i class="bi bi-play" aria-hidden="true"></i
+              ><span data-i18n="start">テーブルにつく</span>
+            </button>
+            <p class="action-note" data-i18n="startNote">
+              5 人で遊ぶ、一夜だけの推理劇。
+            </p>
+          </div>
+          <form id="speech-form" hidden>
+            <label class="sr-only" for="speech" data-i18n="yourSpeech"
+              >あなたの発言</label
+            ><textarea
+              id="speech"
+              maxlength="2000"
+              rows="3"
+              data-i18n-placeholder="speechPlaceholder"
+              placeholder="あなたの推理を聞かせてください…"
+            ></textarea>
+            <div class="compose-tools">
+              <button
+                type="button"
+                id="skip-speech"
+                class="text-button"
+                data-i18n="pass"
+              >
+                発言を見送る</button
+              ><button class="primary" type="submit">
+                <i class="bi bi-send" aria-hidden="true"></i
+                ><span data-i18n="send">発言する</span>
+              </button>
+            </div>
+            <span class="keyboard-note" data-i18n="keyboard"
+              >Ctrl / ⌘ + Enter で送信</span
+            >
+          </form>
+          <form id="choice-form" hidden>
+            <fieldset id="choices">
+              <legend class="sr-only" data-i18n="choose">行動を選択</legend>
+            </fieldset>
+            <button
+              type="submit"
+              class="primary full"
+              id="confirm-choice"
+              disabled
+              data-i18n="confirm"
+            >
+              選択を確定
+            </button>
+          </form>
+          <div id="finished-actions" hidden>
+            <button id="new-game" class="primary full" data-i18n="again">
+              もう一度、同じ卓で
+            </button>
+          </div>
+          <button
+            id="stop-game"
+            class="text-button stop"
+            hidden
+            data-i18n="pause"
+          >
+            保存して席を離れる
+          </button>
+        </section>
+      </aside>
+    </main>
+    <footer class="footer">
+      <span
+        ><i class="bi bi-moon" aria-hidden="true"></i> ZINRO
+        <span class="footer-divider">/</span
+        ><span data-i18n="footer">一夜の嘘、一生の名推理。</span></span
+      ><span id="connection" role="status" data-i18n="connecting"
+        >接続しています</span
+      >
+    </footer>
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <div class="dialog-top">
+        <div>
+          <span class="eyebrow">YOUR NEXT NIGHT</span>
+          <h2 id="settings-title" data-i18n="settings">対局設定</h2>
+        </div>
+        <button
+          class="icon-button"
+          data-close
+          data-i18n-title="close"
+          aria-label="閉じる"
+        >
+          <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+      </div>
+      <form id="settings-form">
+        <div class="form-grid">
+          <label
+            ><span data-i18n="variant">ルール</span
+            ><select name="variant" id="variant">
+              <option value="onuw" data-i18n="standard">ワンナイト人狼</option>
+              <option value="classic" data-i18n="classic">クラシック</option>
+            </select></label
+          >
+          <label
+            ><span data-i18n="rounds">話し合いの回数</span
+            ><select name="rounds">
+              <option value="1">1</option>
+              <option value="2" selected>2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+            </select></label
+          >
+          <label id="deck-field"
+            ><span data-i18n="deck">カード構成</span
+            ><select name="deck" id="deck">
+              <option value="標準" data-i18n="standardDeck">
+                標準 · 人狼 2 / 占い師 1 / 怪盗 1 / 村人 3
+              </option>
+              <option value="怪盗なし" data-i18n="noRobber">怪盗なし</option>
+              <option value="吊人入り" data-i18n="withTanner">吊人入り</option>
+            </select></label
+          >
+          <label
+            ><span data-i18n="preferredRole">希望する役職</span
+            ><select name="role" id="preferred-role">
+              <option value="" data-i18n="random">おまかせ</option>
+            </select></label
+          >
+          <label
+            ><span data-i18n="gameLanguage">AI の会話言語</span
+            ><select name="language" id="game-language">
+              <option value="ja">日本語</option>
+              <option value="zh">中文</option>
+              <option value="en">English</option>
+            </select></label
+          >
+          <label
+            ><span data-i18n="seed">シード（任意）</span
+            ><input
+              name="seed"
+              inputmode="numeric"
+              type="number"
+              placeholder="42"
+              step="1"
+          /></label>
+        </div>
+        <details class="connection-settings" open>
+          <summary data-i18n="aiConnection">AI の接続設定</summary>
+          <div class="form-grid">
+            <label
+              ><span data-i18n="provider">プロバイダー</span
+              ><select name="provider" id="provider">
+                <option value="ollama">Ollama</option>
+                <option value="custom" data-i18n="customApi">
+                  カスタム API
+                </option>
+              </select></label
+            >
+            <label
+              ><span data-i18n="model">モデル</span>
+              <select id="model-picker" aria-describedby="model-hint"></select>
+            </label>
+            <label id="manual-model-field" class="span-two"
+              ><span data-i18n="modelId">モデル ID（手動入力）</span>
+              <input
+                name="model"
+                id="model"
+                required
+                value="qwen3.8:27b"
+                autocomplete="off"
+              />
+            </label>
+            <p id="model-hint" class="muted span-two" data-i18n="modelHint">
+              「接続を確認」で候補を取得できます。手動入力も使えます。
+            </p>
+            <label class="span-two"
+              ><span data-i18n="baseUrl">接続先 URL</span
+              ><input
+                name="base_url"
+                id="base-url"
+                type="url"
+                required
+                value="http://localhost:11434"
+            /></label>
+            <label class="span-two"
+              ><span data-i18n="apiKey">API キー（必要な場合のみ）</span
+              ><input
+                name="api_key"
+                type="password"
+                autocomplete="off"
+                placeholder="ZINRO_API_KEY"
+            /></label>
+          </div>
+          <button type="button" id="check-models" class="secondary">
+            <i class="bi bi-plug" aria-hidden="true"></i
+            ><span data-i18n="checkConnection">接続を確認</span>
+          </button>
+          <p id="model-status" role="status"></p>
+        </details>
+        <p class="muted" data-i18n="languageNote">
+          表示言語はいつでも変更できます。対局中の会話言語は変わりません。司会・ルールの原文は日本語で表示される場合があります。
+        </p>
+        <p id="settings-error" class="form-error" role="alert"></p>
+        <button type="submit" class="primary full" id="begin-game">
+          <i class="bi bi-play" aria-hidden="true"></i
+          ><span data-i18n="begin">この設定で始める</span>
+        </button>
+      </form>
+    </dialog>
+    <dialog id="rules-dialog" aria-labelledby="rules-title">
+      <div class="dialog-top">
+        <h2 id="rules-title" data-i18n="rules">遊び方</h2>
+        <button
+          class="icon-button"
+          data-close
+          aria-label="閉じる"
+          data-i18n-title="close"
+        >
+          <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+      </div>
+      <div class="rules-intro" id="rules-intro"></div>
+      <details>
+        <summary data-i18n="exactRules">この対局のルール原文</summary>
+        <pre id="exact-rules"></pre>
+      </details>
+    </dialog>
+    <dialog id="history-dialog" aria-labelledby="history-title">
+      <div class="dialog-top">
+        <div>
+          <span class="eyebrow">NIGHTS TO REMEMBER</span>
+          <h2 id="history-title" data-i18n="history">対局の記録</h2>
+        </div>
+        <button
+          class="icon-button"
+          data-close
+          aria-label="閉じる"
+          data-i18n-title="close"
+        >
+          <i class="bi bi-x-lg" aria-hidden="true"></i>
+        </button>
+      </div>
+      <p class="muted" data-i18n="historyNote">
+        途中の対局は続きから。終わった夜は、すべての秘密を振り返れます。
+      </p>
+      <div id="history-list"></div>
+      <pre id="history-detail" hidden></pre>
+    </dialog>
+    <dialog id="confirm-dialog" aria-labelledby="confirm-title">
+      <h2 id="confirm-title" data-i18n="pauseTitle">
+        いったん席を離れますか？
+      </h2>
+      <p data-i18n="pauseText">
+        進行状況は保存されます。「対局の記録」から再開できます。
+      </p>
+      <div class="dialog-actions">
+        <button class="secondary" data-close data-i18n="cancel">戻る</button
+        ><button class="primary" id="confirm-stop" data-i18n="pause">
+          保存して席を離れる
+        </button>
+      </div>
+    </dialog>
+    <noscript
+      >このゲームには JavaScript が必要です。JavaScript is required.</noscript
+    >
+  </body>
+</html>

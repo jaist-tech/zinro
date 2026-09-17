@@ -170,6 +170,7 @@ def inspect(
     *,
     secrets: list[str] | None = None,
     min_chars: int = 1,
+    language: str = "ja",
 ) -> str | None:
     """発言として許容できない理由を返す。問題なければ None。
 
@@ -179,8 +180,16 @@ def inspect(
         return "発言が空です"
     if len(text) < min_chars:
         return f"発言が短すぎます（{len(text)} 文字 / 最低 {min_chars} 文字）"
-    if not has_kana(text):
+    if language == "ja" and not has_kana(text):
         return "日本語（ひらがな・カタカナ）が含まれていません"
+    if language == "zh" and not re.search(r"[\u4e00-\u9fff]", text):
+        return "请使用简体中文发言"
+    if language == "zh" and (has_kana(text) or re.search(r"[\uac00-\ud7af]", text)):
+        return "请把整段发言改写为简体中文，不要夹杂日语假名或韩语。自称用‘我’。"
+    if language == "en" and not re.search(r"[A-Za-z]{2,}", text):
+        return "Please speak in English"
+    if language == "en" and re.search(r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af]", text):
+        return "Rewrite your entire speech in English, including all role names. Do not mix languages."
     for marker in SCAFFOLD_MARKERS:
         if marker in text:
             return f"プロンプトの内容が漏れています: {marker!r}"

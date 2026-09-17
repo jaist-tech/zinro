@@ -145,3 +145,42 @@ python tools/eval.py --score log/game        # 保存済みの記録だけを採
 ## ライセンス
 
 MIT License。
+
+## 新しい立体テーブル UI
+
+```bash
+pip install -r requirements.txt
+python -m web.server
+# http://localhost:7862 （0.0.0.0 で待ち受け）
+```
+
+深い紺と金色のテーブル、5 人の座席、中央カード、非公開の役職カード、
+ストリーミング会話、投票、結果の公開を備えています。スマートフォンにも対応。
+既存の Gradio UI は引き続き `python -m web.app` で起動できます。
+
+- 既定の表示言語は **日本語**。ヘッダーで中文 / English に切り替えられます。
+- AI の会話言語は対局設定で指定します。対局の途中では変わらず、保存・再開時も維持します。
+- 標準の操作・司会文は翻訳対応。拡張ルールの未翻訳文、ルール原文、過去ログは原文で表示します。
+- 設定の「接続を確認」でモデルを取得できます。このマシンの vLLM は
+  カスタム API、`http://127.0.0.1:8000/v1`、`nemotron-3.5-lightning` で利用できます。
+- ブラウザーを再読み込みしても、サーバーが動いていれば同じ対局へ戻れます。
+  「保存して席を離れる」の後、対局の記録から再開できます。
+- `ZINRO_HOST` / `ZINRO_PORT` / `ZINRO_LOG_DIR` で待ち受け先と保存先を変更できます。
+- セッションはプロセス内にあるため **1 worker** で起動してください。
+  ローカル・信頼済みネットワーク向けの共有履歴 UI です。アカウント分離は実装していません。
+
+構成と拡張方法は [`docs/tabletop.md`](docs/tabletop.md)、確認結果は [`design-qa.md`](design-qa.md)。
+
+### 新 UI のテスト
+
+```bash
+.venv/bin/python -m pytest
+cd tools/browser
+npm ci
+npx playwright install chromium
+npm test
+# 実モデルを呼び出す検証（ローカル vLLM と web.server が必要）:
+node real-smoke.mjs
+```
+
+通常のブラウザーテストは一時保存先と FakeClient を使用し、GPU も API キーも不要です。

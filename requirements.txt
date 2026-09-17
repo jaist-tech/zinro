@@ -1,5 +1,7 @@
 # Runtime
 gradio>=5.0
+fastapi>=0.115
+uvicorn>=0.30
 # Ollama is reached over its HTTP API with the standard library (urllib),
 # so no client SDK is required.
 
