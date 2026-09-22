@@ -1,0 +1,23 @@
+[project]
+name = "zinro"
+version = "0.3.0"
+description = "LLM-driven One Night Werewolf (ワンナイト人狼) with local Ollama models"
+requires-python = ">=3.10"
+dependencies = ["gradio>=5.0", "fastapi>=0.115", "uvicorn>=0.30"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+zinro = "zinro.cli:main"
+zinro-web = "web.server:main"
+
+[tool.setuptools.package-data]
+web = ["static/**/*", "static/*"]
+
+[tool.setuptools.packages.find]
+include = ["zinro*", "web*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
